@@ -1,10 +1,16 @@
-import { DoorOpen, Lightbulb, type LucideIcon, Plug, ShieldHalf, Thermometer } from 'lucide-react'
-import { useState } from 'react'
-import { stateLabel } from '@/ha/derive'
+import { DoorOpen, Lightbulb, type LucideIcon, Plug, Power, ShieldHalf, Thermometer } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { canToggle, toggle } from '@/ha/actions'
+import { isActive, stateLabel } from '@/ha/derive'
 import { useHa } from '@/ha/store'
+import { inRoom } from '@/model/geometry'
+import { activeLevel, useLayout } from '@/model/layoutStore'
 import { t } from '@/i18n'
+import { useView } from '@/scene/camera'
 import { AlarmControl, alarmTone } from './AlarmControl'
-import { fmt, type HomeTotals } from './useHome'
+import { itemName } from './Bindings'
+import { KIND_ICON } from './kindIcons'
+import { fmt, type HomeTotals, type RunningDevice } from './useHome'
 import { WeatherTile } from './WeatherTile'
 
 function Tile({ icon: Icon, label, value, sub, hot }: { icon: LucideIcon; label: string; value: string; sub: string; hot?: boolean }) {
@@ -49,6 +55,91 @@ function SecurityTile() {
   )
 }
 
+/**
+ * Drill-down tile: clicking "Devices running" opens a list of the devices behind the count. Each row shows the item's
+ * name and HA state, a power button, and a click that selects the item in the 3D view and focuses its room (the same
+ * navigation as the search palette and the dashboard). Uses useHomeTotals > devicesOnItems so the number and the rows
+ * always agree.
+ */
+function RunningDevicesTile({ devices }: { devices: RunningDevice[] }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: PointerEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    window.addEventListener('pointerdown', onDown, true)
+    return () => window.removeEventListener('pointerdown', onDown, true)
+  }, [open])
+  const go = (item: RunningDevice['item']) => {
+    const L = useLayout.getState()
+    const v = useView.getState()
+    const level = activeLevel(L)
+    if (level && L.levelId !== level.id) L.setLevel(level.id)
+    L.select({ type: 'item', id: item.id })
+    const room = level?.rooms.find((r) => inRoom(r, item.x, item.z))
+    if (room) v.request({ kind: 'room', id: room.id })
+    setOpen(false)
+  }
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        id="kpi-devices"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        title={t('Devices running')}
+        className="glass flex items-center gap-2.5 rounded-2xl py-2 pl-2 pr-3 text-left xl:gap-3 xl:py-2.5 xl:pl-2.5 xl:pr-4"
+      >
+        <div className={`grid size-9 place-items-center rounded-xl xl:size-11 ${devices.length ? 'bg-sun-50 text-sun' : 'icon-tile'}`}>
+          <Plug className="size-[18px] xl:size-5" strokeWidth={2.2} />
+        </div>
+        <div className="leading-tight">
+          <p className="text-[12px] font-medium text-ink-2">{t('Devices running')}</p>
+          <p className="font-mono text-[16px] font-semibold tabular-nums xl:text-[19px]">{String(devices.length)}</p>
+          <p className="hidden text-[11px] text-ink-3 xl:block">{open ? t('click to close') : t('plugs, TVs, climate')}</p>
+        </div>
+      </button>
+      {open && (
+        <div className="glass absolute right-0 top-[calc(100%+8px)] z-50 w-[360px] max-w-[calc(100vw-32px)] rounded-2xl p-2" role="dialog" aria-label={t('Devices running')}>
+          <div className="max-h-[min(60dvh,420px)] overflow-y-auto">
+            {devices.length === 0 ? (
+              <p className="px-3 py-4 text-center text-[12px] text-ink-3">{t('Nothing running')}</p>
+            ) : (
+              devices.map(({ item, entity }) => {
+                const Icon = KIND_ICON[item.kind]
+                return (
+                  <div key={item.id} className="flex items-center gap-1.5 rounded-xl px-1 py-1 hover:bg-surface-2">
+                    <button type="button" onClick={() => go(item)} className="flex min-w-0 flex-1 items-center gap-2 rounded-lg px-1.5 py-1 text-left" title={t('Show in the home')}>
+                      <Icon className="size-4 shrink-0 text-ink-2" size={16} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-[12.5px] font-semibold text-ink">{itemName(item, entity)}</span>
+                        <span className="block truncate text-[11px] text-ink-3">{stateLabel(entity)}</span>
+                      </span>
+                    </button>
+                    {canToggle(entity) && (
+                      <button
+                        type="button"
+                        onClick={() => void toggle(entity)}
+                        title={isActive(entity) ? t('Turn off') : t('Turn on')}
+                        aria-label={isActive(entity) ? t('Turn off') : t('Turn on')}
+                        className={`grid size-8 shrink-0 place-items-center rounded-lg ${isActive(entity) ? 'bg-sun-50 text-sun' : 'bg-surface-2 text-ink-2 hover:bg-surface'}`}
+                      >
+                        <Power size={15} />
+                      </button>
+                    )}
+                  </div>
+                )
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export default function KpiTiles({ totals }: { totals: HomeTotals }) {
   return (
     // Also shown at laptop widths (1024-1280): smaller tiles that wrap without running into the right panel and the controls.
@@ -59,7 +150,7 @@ export default function KpiTiles({ totals }: { totals: HomeTotals }) {
       <Tile icon={Thermometer} label={t('Average temperature')} value={`${fmt(totals.avgTemp)}°`} sub={t('rooms with sensors')} />
       <WeatherTile />
       <Tile icon={DoorOpen} label={t('Doors / windows')} value={totals.openings ? t('{count} open', { count: totals.openings }) : t('Closed')} sub={t('the ones with sensors')} hot={totals.openings > 0} />
-      <Tile icon={Plug} label={t('Devices running')} value={String(totals.devicesOn)} sub={t('plugs, TVs, climate')} />
+      <RunningDevicesTile devices={totals.devicesOnItems} />
       <SecurityTile />
     </div>
   )

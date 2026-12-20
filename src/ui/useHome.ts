@@ -6,6 +6,7 @@ import { bindingsOf, itemLightIds } from '@/model/bindings'
 import { isLightKind, isWallOpening } from '@/model/catalog'
 import { isOutdoor, ownsItem } from '@/model/geometry'
 import { activeLevel, useLayout } from '@/model/layoutStore'
+import type { Item } from '@/model/types'
 import { formatNumber } from '@/i18n'
 
 /* Derived home data the UI needs: room statistics, counters */
@@ -64,12 +65,33 @@ export function useRoomStats(): Record<string, RoomStats> {
   }, [level, entities, registry])
 }
 
+/** Domains counted as "running" on the Devices running tile (lights have their own tile). */
+const RUNNING_DOMAINS = ['switch', 'media_player', 'climate', 'fan', 'humidifier', 'vacuum', 'lawn_mower', 'water_heater', 'valve', 'siren']
+
+export interface RunningDevice {
+  item: Item
+  entity: HassEntity
+}
+
+/**
+ * Non-light items of the active level whose main entity is currently active. Shared by the tile's count and its drill-down
+ * list so the number and the rows can never disagree (model/hooks: no UI concerns here).
+ */
+export function runningDevices(items: Item[], entities: Record<string, HassEntity>): RunningDevice[] {
+  return items
+    .filter((it) => it.entityId && entities[it.entityId])
+    .filter((it) => !isLightKind(it.kind) && RUNNING_DOMAINS.includes(domainOf(it.entityId!)) && isActive(entities[it.entityId!]))
+    .map((it) => ({ item: it, entity: entities[it.entityId!] }))
+}
+
 export interface HomeTotals {
   lightsOn: number
   lights: number
   avgTemp: number | null
   openings: number
   devicesOn: number
+  /** The devices behind devicesOn, for the tile's drill-down (useHome.ts > runningDevices). */
+  devicesOnItems: RunningDevice[]
 }
 
 export function useHomeTotals(stats: Record<string, RoomStats>): HomeTotals {
@@ -77,7 +99,7 @@ export function useHomeTotals(stats: Record<string, RoomStats>): HomeTotals {
   const entities = useHa((s) => s.entities)
   return useMemo(() => {
     const items = level?.items ?? []
-    const bound = items.filter((it) => it.entityId && entities[it.entityId])
+    const running = runningDevices(items, entities)
     const st = Object.values(stats)
     // A door / window is open when its bound door / window sensor or door / window type cover (garage, garden gate) is open.
     // An open curtain, blind or shade (cover: curtain, blind, shade, shutter, awning) does not count as an open window.
@@ -92,7 +114,8 @@ export function useHomeTotals(stats: Record<string, RoomStats>): HomeTotals {
       avgTemp: avg((level?.rooms ?? []).filter((r) => !isOutdoor(r)).map((r) => stats[r.id]?.temp).filter((n): n is number => n != null)),
       // A fixed window (Item.fixed) never opens, whatever a sensor bound to it says; a doorless wall opening is no door
       openings: items.filter((it) => ['door', 'window', 'garageDoor', 'gate'].includes(it.kind) && !(it.kind === 'window' && it.fixed) && !isWallOpening(it) && bindingsOf(it).some((id) => isOpening(entities[id]))).length,
-      devicesOn: bound.filter((it) => !isLightKind(it.kind) && ['switch', 'media_player', 'climate', 'fan', 'humidifier', 'vacuum', 'lawn_mower', 'water_heater', 'valve', 'siren'].includes(it.entityId!.split('.')[0]) && isActive(entities[it.entityId!])).length,
+      devicesOn: running.length,
+      devicesOnItems: running,
     }
   }, [level, entities, stats])
 }
