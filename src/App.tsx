@@ -10,11 +10,12 @@ import { rotateRoom } from '@/ui/rotateRoom'
 import type { Item } from '@/model/types'
 import { AlarmBanner } from '@/ui/AlarmBanner'
 import { generateLayout } from '@/model/generate'
-import { activeLevel, useLayout } from '@/model/layoutStore'
+import { activeHomeId, activeLevel, homesOf, useLayout } from '@/model/layoutStore'
 import { useLocalDevices } from '@/model/localDevices'
 import { floorPlanDebug, floorPlanWorkspaceActive, useFloorPlanActive } from '@/model/floorPlanActive'
 import { isApartment } from '@/model/apartment'
 import { usePlacement } from '@/model/placement'
+import { bootRoomLink, findLinkedRoom } from '@/model/roomLink'
 import { cameraApi, toggleRoof, useView } from '@/scene/camera'
 import { useNight } from '@/scene/useNight'
 import { kick } from '@/scene/frame'
@@ -83,6 +84,37 @@ function useAutoLayout() {
       useLayout.setState({ past: [] })
     })
   }, [hasLayout, registry, ready, entities])
+}
+
+// Read when the app loads: signing in rewrites the address afterwards (ha/liveSource.ts > connectLive)
+let roomLink = bootRoomLink()
+
+/**
+ * Room deep link (model/roomLink.ts): once, when the plan is first there, shows the room the app was opened for: its home
+ * and floor, the camera on the room and its card in the right panel. A value that matches no room changes nothing.
+ */
+function useRoomLink() {
+  const hasLayout = useLayout((s) => Boolean(s.layout))
+  useEffect(() => {
+    const value = roomLink
+    const s = useLayout.getState()
+    if (!value || !s.layout) return
+    roomLink = null
+    let hit = findLinkedRoom(s.layout, value)
+    // The plans of the other homes (the active home's entry has none)
+    const home = hit ? undefined : homesOf(s).find((h) => h.id !== activeHomeId(s) && h.layout && findLinkedRoom(h.layout, value))
+    if (home?.layout) {
+      hit = findLinkedRoom(home.layout, value)
+      s.switchHome(home.id)
+    }
+    if (!hit) return console.warn('Homescape: no room matches the room link')
+    const v = useView.getState()
+    if (v.dashboard) v.setDashboard(false)
+    if (useLayout.getState().levelId !== hit.levelId) s.setLevel(hit.levelId)
+    s.select({ type: 'room', id: hit.roomId })
+    v.request({ kind: 'room', id: hit.roomId })
+    usePanel.getState().setOpen(true)
+  }, [hasLayout])
 }
 
 const isField = (el: EventTarget | null) => {
@@ -467,6 +499,7 @@ export default function App() {
 
   useSiteStart()
   useAutoLayout()
+  useRoomLink()
   useShortcuts()
   useFirstHint()
   usePlacementInput()
