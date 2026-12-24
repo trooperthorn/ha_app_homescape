@@ -31,6 +31,12 @@ other browsers cannot, and Homescape then says so. Save the photo as JPEG or PNG
 can do this (**Save as**) if it can open the photo. To take photos as JPEG from the start, choose **Settings > Camera >
 Formats > Most Compatible** on the iPhone.
 
+**Scanned and plotted sheets in a PDF:** large sheets open, up to a 36 x 24 inch sheet scanned at 400 dpi (a picture of
+160 megapixels). Such a sheet takes a few seconds, and the page choice draws its pages one after the other. The page is
+brought down to the size Homescape works with, so cropping matters most here: in step 1, crop to the plan itself and
+leave out the title block, schedules and details around it. If a sheet is larger still, Homescape says that its picture
+is too large to open. Save that page as an image at 150 to 200 dpi and use the image instead.
+
 ## Start
 
 1. Open **Edit** and go to the floor you want to fill. Click an empty place, so nothing is selected.
