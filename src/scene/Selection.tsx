@@ -5,9 +5,9 @@ import * as THREE from 'three'
 import { toCreasedNormals } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { useHa } from '@/ha/store'
 import { t } from '@/i18n'
-import { useLayout } from '@/model/layoutStore'
+import { activeLevel, useLayout } from '@/model/layoutStore'
 import { usePlacement } from '@/model/placement'
-import { isWallMounted, localFootprints, mountRange } from '@/model/rules'
+import { ceilingOver, isWallMounted, localFootprints, mountRange } from '@/model/rules'
 import { checkMount, mountY } from '@/ui/mount'
 import { cameraApi, cameraKey } from './camera'
 import type { Item } from '@/model/types'
@@ -152,7 +152,7 @@ function MountHandle({ item, side, mid, front }: { item: Item; side: number; mid
     if (!d) return
     e.stopPropagation()
     if (!e.ray.intersectPlane(d.plane, _hit)) return
-    const { min, max } = mountRange(item.kind, item.variant, item.len2)
+    const { min, max } = mountRange(item.kind, item.variant, item.len2, ceilingOver(activeLevel(useLayout.getState()), item))
     const y = Math.round(Math.min(max, Math.max(min, d.y0 + _hit.y - d.start)) * 100) / 100
     if (y === mountY(item)) return
     const chk = checkMount(item, y)

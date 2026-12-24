@@ -8,12 +8,12 @@ import { localDomain } from '@/model/localDevices'
 import { mergeProblem } from '@/model/merge'
 import { BEAM, BODY_COLORS, CATALOG, CONSOLE_LEN, consoleModel, GARAGE_DOOR, gardenLightDimensions, HINGED_DOOR, isSlidingDoor, isWallOpening, ITEM_PRESETS, OPENING_DOOR_H, OPENING_FULL_H, OPTIONS, RESIZABLE, RESIZABLE2, SLIDING_DOOR, sizeOf, TOP_COLORS, WALL_OPENING } from '@/model/catalog'
 import { kindFor, modelName, variantFor } from '@/model/generate'
-import { doorSides, isOutdoor, isStreetSurface, rectsOf, openingMaxWidth, openingWallRun, ownsItem, roomArea, roomAt, WALL_IN, wallLengthAt, wallSnap, type Side } from '@/model/geometry'
+import { doorSides, isOutdoor, isStreetSurface, rectsOf, openingMaxWidth, openingWallRun, ownsItem, ROOM_H, roomArea, roomAt, roomHeight, VAULT_RISE, WALL_IN, WALL_THICK, wallLengthAt, wallSnap, type Side } from '@/model/geometry'
 import { groupFamily, groupMates, heatingSummary } from '@/model/groups'
 import { activeHomeId, activeLevel, homesOf, useLayout } from '@/model/layoutStore'
 import { usePlacement } from '@/model/placement'
 import { maxWidth, PANEL_DEFAULT, usePanel } from './panelState'
-import { checkItem, isWallMounted, MOUNTABLE, mountRange, overlapsRoom, SURFACE_Y, surfaceAt, wallTop } from '@/model/rules'
+import { ceilingOver, checkItem, isWallMounted, MOUNTABLE, mountRange, overlapsRoom, SURFACE_Y, surfaceAt, wallTop } from '@/model/rules'
 import { stairsWallRuns } from '@/model/stairs'
 import { containerOf, interiorOf, moveWithContents, placeInside, toLocal } from '@/model/containers'
 import { counterSink, islandParts } from '@/model/counter'
@@ -259,7 +259,7 @@ function MountHeight({ item }: { item: Item }) {
   // A camera on a tree, a fence or a gate sets its height in its mount settings (CameraMountOptions)
   if (item.kind === 'camera' && (item.mountSurface ?? 'wall') !== 'wall') return null
   if (!isWallMounted(item.kind, item.variant, item.mount)) return null
-  const { min, max } = mountRange(item.kind, item.variant, item.len2)
+  const { min, max } = mountRange(item.kind, item.variant, item.len2, ceilingOver(activeLevel(useLayout.getState()), item))
   const base = mountY(item)
   const mid = mountCenter(item)
   return (
@@ -1647,6 +1647,9 @@ function WallEdit({ room, wall }: { room: Room; wall: RoomWall }) {
             {wall.state === 'half' && <span className="text-[11px] leading-relaxed text-ink-3">{t('A half wall is about {height} high: furniture can stand against it, only low items hang on it.', { height: formatLength(1, currentUnits(), 0) })}</span>}
           </div>
         )}
+        {!wall.open && !rail && (
+          <LengthField key={`t-${room.id}-${wall.key}`} id="wall-thick" label={t('Thickness')} value={wall.thick} min={WALL_THICK.min} max={WALL_THICK.max} onCommit={(v) => useLayout.getState().setWallThick(room.id, wall.key, v)} />
+        )}
         {wall.open && (
           <p className="text-[12px] leading-relaxed text-ink-3">
             {wall.neighbor
@@ -1769,6 +1772,42 @@ function RoomEdit({ room }: { room: Room }) {
             />
           ))}
         </div>
+        {!isOutdoor(room) && (
+          <div className="grid gap-1.5">
+            <LengthField key={`h-${room.id}`} id={`h-${room.id}`} label={t('Ceiling height')} value={roomHeight(room)} min={ROOM_H.min} max={ROOM_H.max} onCommit={(v) => updateRoom(room.id, { height: v })} />
+            <span className="text-[12px] font-semibold text-ink-2">{t('Ceiling')}</span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  [null, tc('ceiling', 'Flat')],
+                  ['x', t('Vault · ridge along the width')],
+                  ['z', t('Vault · ridge along the depth')],
+                ] as const
+              ).map(([axis, label]) => (
+                <button
+                  key={axis ?? 'flat'}
+                  type="button"
+                  data-vault={axis ?? 'flat'}
+                  onClick={() => updateRoom(room.id, { vault: axis ? { axis, rise: room.vault?.rise ?? VAULT_RISE.def } : undefined })}
+                  className={seg((room.vault?.axis ?? null) === axis)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {room.vault && (
+              <LengthField
+                key={`vr-${room.id}`}
+                id={`vault-rise-${room.id}`}
+                label={t('Rise to the ridge')}
+                value={room.vault.rise}
+                min={VAULT_RISE.min}
+                max={VAULT_RISE.max}
+                onCommit={(v) => updateRoom(room.id, { vault: { axis: room.vault!.axis, rise: v } })}
+              />
+            )}
+          </div>
+        )}
         <RoomParts room={room} />
         <RoomWalls room={room} />
         <div className="flex gap-1.5">

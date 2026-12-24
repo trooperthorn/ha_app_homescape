@@ -1,6 +1,6 @@
 import { t } from '@/i18n'
 import { CATALOG, doorWidth, HINGED_DOOR, TREE_DEF_H, isSlidingDoor, isWallOpening, SLIDING_DOOR, WALL_OPENING, sizeOf, WINDOW_BOTTOM, windowSize } from './catalog'
-import { apertureOf, behindWall, inRoom, isAperture, isOutdoor, rectsOf, roomAt, wallRuns, wallSnap, WALL_H, WALL_IN, WALL_T, type WallRun } from './geometry'
+import { apertureOf, behindWall, inRoom, isAperture, isOutdoor, rectsOf, roomAt, roomHeight, wallRuns, wallSnap, WALL_H, WALL_IN, WALL_T, type WallRun } from './geometry'
 import { sectionalArm } from './sofa'
 import { wallSides } from './stairs'
 import type { Item, ItemKind, Level, Rect, Room } from './types'
@@ -129,10 +129,16 @@ export function wallTop(s: { kind: ItemKind; variant?: string; mount?: Item['mou
   return isWallMounted(s.kind, s.variant, s.mount) ? wallSpan(s)[1] : undefined
 }
 
-/** Height (Item.y) limits: the item stays within the wall, 2 cm from the floor and the ceiling. */
-export function mountRange(kind: ItemKind, variant?: string, len2?: number) {
+/** Height (Item.y) limits: the item stays within the wall, 2 cm from the floor and the ceiling (of its room: Room.height). */
+export function mountRange(kind: ItemKind, variant?: string, len2?: number, ceiling = WALL_H) {
   const [a, b] = spanOf(kind, variant, len2)
-  return { min: Math.round((0.02 - a) * 100) / 100, max: Math.round((WALL_H - 0.02 - b) * 100) / 100 }
+  return { min: Math.round((0.02 - a) * 100) / 100, max: Math.round((ceiling - 0.02 - b) * 100) / 100 }
+}
+
+/** Height of the walls an item at this spot hangs on: its room's (Room.height); WALL_H outdoors and outside every room. */
+export function ceilingOver(level: Level | null | undefined, it: { x: number; z: number }) {
+  const room = level && roomAt(level.rooms, it.x, it.z)
+  return room && !isOutdoor(room) ? roomHeight(room) : WALL_H
 }
 
 /** Top height of the surface (m): furniture that small items can be put on. */
@@ -342,9 +348,6 @@ function fitsRoom(room: Room, box: Box2, t: number) {
   return true
 }
 
-/** Tallest Christmas tree that fits under an indoor ceiling (m) */
-export const TREE_INDOOR_MAX = WALL_H - 0.1
-
 /** Can the item go at this spot? ignoreId: the moved item itself. */
 export function checkItem(level: Level, cand: Cand, ignoreId?: string, onWall = true): Check {
   // A camera can be mounted on a tree, a fence or a gate (model/cameraMount.ts), outside any room
@@ -371,7 +374,7 @@ export function checkItem(level: Level, cand: Cand, ignoreId?: string, onWall = 
     if (!level.rooms.some((r) => wallRuns(r, level.rooms, 'walls', true).some(fits))) return { ok: false, reason: t('Does not fit on the wall') }
   }
   // A Christmas tree's len is its height: indoors it must fit under the ceiling (a little room for the star), outdoors it can be tall
-  if (room && cand.kind === 'christmasTree' && !isOutdoor(room) && (cand.len ?? TREE_DEF_H) > TREE_INDOOR_MAX + 0.001) return { ok: false, reason: t('Too tall for the ceiling: make it lower or place it outside') }
+  if (room && cand.kind === 'christmasTree' && !isOutdoor(room) && (cand.len ?? TREE_DEF_H) > roomHeight(room) - 0.1 + 0.001) return { ok: false, reason: t('Too tall for the ceiling: make it lower or place it outside') }
   const layer = layerOf(cand.kind, cand.y, cand.variant, cand.mount)
   const wallish = snapsToWall(cand.kind, cand.mount)
   if (!attachedCamera && wallish && (cand.y == null || isWallMounted(cand.kind, cand.variant, cand.mount)) && !onWall && !FREESTANDING.includes(cand.kind)) return { ok: false, reason: t('Move it closer to a wall') }
@@ -380,7 +383,7 @@ export function checkItem(level: Level, cand: Cand, ignoreId?: string, onWall = 
   // A wall-mounted item must stay within the wall (height and window size)
   if (isWallMounted(cand.kind, cand.variant, cand.mount)) {
     const [a, b] = wallSpan(cand)
-    if (a < -0.005 || b > WALL_H + 0.005) return { ok: false, reason: t('Does not fit on the wall (sticks out at the floor or the ceiling)') }
+    if (a < -0.005 || b > ceilingOver(level, cand) + 0.005) return { ok: false, reason: t('Does not fit on the wall (sticks out at the floor or the ceiling)') }
   }
   const boxes = footprints(cand, 0.04)
   // The backs of wall items touch the wall; no overflow check for them.

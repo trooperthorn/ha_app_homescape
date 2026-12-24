@@ -74,6 +74,10 @@ export interface ItemOpts {
   /** Garden light: spotlight tilt and power source (a solar panel on top) */
   tilt?: number
   powerSource?: Item['powerSource']
+  /** Doorless opening: its ends that reach a free end of the wall and get no casing (geometry.ts > openingFreeEnds) */
+  openEnds?: 'neg' | 'pos' | 'both'
+  /** Doorless opening: height of the wall it is in (an opening up to the ceiling is as high) */
+  wallH?: number
 }
 
 /**
