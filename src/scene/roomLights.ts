@@ -3,8 +3,9 @@ import { deviceClass, isActive, lightColor, lightLevel } from '@/ha/derive'
 import type { HassEntity } from '@/ha/types'
 import { bindingsOf, ledOf, ledSource } from '@/model/bindings'
 import { BEAM, gardenLightDimensions, gardenLightScale, isSlidingDoor, isWallOpening, SOLAR_LIGHT, treeScale } from '@/model/catalog'
-import { apertureOf, doorSides, isOutdoor, rectsOf, roomAt, WALL_H, WALL_T } from '@/model/geometry'
+import { apertureOf, ceilingAt, doorSides, inRoom, isOutdoor, rectsOf, roomAt, roomHeight, WALL_H, WALL_T } from '@/model/geometry'
 import type { Item, ItemKind, Level, Rect, Room } from '@/model/types'
+import { layerOf } from '@/model/rules'
 import { openNeighbors } from '@/model/walls'
 import { isStreetRoom, onStreet } from '@/model/apartment'
 import { STREET_LAMP_AUTO } from './kit/palette'
@@ -459,6 +460,11 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
   }
   const push = (it: Item, at: [number, number, number], range: number | 'room', power: number, type: 0 | 1 | 2 | 3, color: THREE.Color, half = 0) => {
     const pos = place(it, at)
+    // A lamp on the ceiling hangs from the ceiling of its room (Room.height, Room.vault), like its model (ItemNode > lift):
+    // the positions are given for WALL_H
+    const under = layerOf(it.kind, it.y, it.variant, it.mount) === 'ceiling' ? roomOf(it.x, it.z) : undefined
+    const lift = under && !isOutdoor(under) ? ceilingAt(under, it.x, it.z) - WALL_H : 0
+    pos[1] += lift
     const drop = dropOf(it)
     // A line light runs along the item's local x axis; for a spot the cone edges (beam angle)
     const axis: [number, number, number, number] | undefined = type === 3 ? [Math.cos(it.rot), 0, -Math.sin(it.rot), half] : type === 1 ? spotCone(it.beam) : undefined
@@ -466,6 +472,9 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
     let rects = room ? rectsOf(room) : []
     let r = typeof range === 'number' ? range : 6
     if (range === 'room' && room) r = roomReach(rects)
+    // A lamp that hangs higher reaches that much further: the shader fades a light out at its range, so the floor under a
+    // high ceiling would stay dark
+    if (lift > 0) r += lift
     if (room && !isOutdoor(room)) rects = space(room)
     // Outdoors: all open areas within range (road, crosswalk, sidewalk...). If the fixture is above no room (a lamp whose
     // arm points away from the road) the open area the item stands on decides; otherwise the light would leak into the house.
@@ -633,14 +642,19 @@ export function computeRoomLights(level: Level, entities: Record<string, HassEnt
   // Daylight after the lamps, before door spill
   const day = (sky && !night && sky.level > 0.01 ? daylightLights(level, entities, sky) : []).sort((a, b) => b.power - a.power).slice(0, HS_MAX - alarm.length - own.length)
   const through = [...spills.values()].sort((a, b) => b.power - a.power).slice(0, HS_MAX - alarm.length - own.length - day.length)
-  // Indoor light stays within its floor; outdoor light (street lamp, garden) is unlimited upwards (it falls on the roof). On
-  // a flat's street the range is that far lower.
+  // Indoor light stays below its ceiling; outdoor light (street lamp, garden) is unlimited upwards (it falls on the roof). On
+  // a flat's street the range is that far lower. It reaches the highest ceiling of the rooms it lights (Room.height, the
+  // ridge of a vault; through a door, the next room's); daylight keeps WALL_H.
+  const ceilingOf = (rects: Rect[]) => {
+    const tops = level.rooms.filter((o) => !isOutdoor(o) && rects.some((q) => inRoom(o, q.x + q.w / 2, q.z + q.d / 2))).map((o) => roomHeight(o) + (o.vault?.rise ?? 0))
+    return tops.length ? Math.max(...tops) : WALL_H
+  }
   const all: (RoomLight & { drop?: number })[] = [...alarm, ...own, ...day, ...through]
   for (const l of all) {
     const r = roomOf(l.pos[0], l.pos[2])
     const indoor = l.type === 4 || l.alarm || (r ? !isOutdoor(r) : false)
     const d = l.drop ?? 0
-    l.y = indoor ? [-0.05 - d, WALL_H + 0.05 - d] : [-0.6 - d, 1e5]
+    l.y = indoor ? [-0.05 - d, (l.type === 4 ? WALL_H : ceilingOf(l.rects)) + 0.05 - d] : [-0.6 - d, 1e5]
     delete l.drop
   }
   return all

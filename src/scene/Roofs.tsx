@@ -2,7 +2,7 @@ import { useFrame } from '@react-three/fiber'
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { isApartment } from '@/model/apartment'
-import { isOutdoor } from '@/model/geometry'
+import { isOutdoor, plateHeight } from '@/model/geometry'
 import { activeHomeId, activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
 import type { Level } from '@/model/types'
 import { cameraApi, roofView, useView } from './camera'
@@ -36,12 +36,13 @@ function snowOn(en: Entry, snow: number) {
   en.trim.color.set(en.trimBase).lerp(SNOW, snow * 0.4)
 }
 
-/** What shapes the roof: indoor rooms of the floors and fireplaces (not rebuilt while an item is dragged) */
+/** What shapes the roof: indoor rooms of the floors, the ceiling it sits on and fireplaces (not rebuilt while an item is dragged) */
 function sigOf(levels: Level[]) {
   return JSON.stringify(
     levels.map((l) => [
       l.id,
       l.elevation ?? 0,
+      plateHeight(l.rooms),
       l.rooms.filter((r) => !isOutdoor(r)).map((r) => [r.x, r.z, r.w, r.d, r.parts ?? null]),
       l.items.filter((i) => i.kind === 'fireplace').map((i) => [i.x, i.z]),
     ]),
