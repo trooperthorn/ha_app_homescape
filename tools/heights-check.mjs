@@ -213,10 +213,10 @@ const lit = await p.evaluate(async () => {
       const own = !l.alarm && !l.portal ? lamps.find((it) => Math.hypot(it.x - l.pos[0], it.z - l.pos[2]) < 0.3) : null
       // who: the lamp, the alarm light of a room, or the light through the door into a room
       const who = l.alarm ? `alarm>${l.pos[0] < 4 ? 'tall' : 'low'}` : l.portal ? `door>${l.rects[0].x < 4 ? 'tall' : 'low'}` : (own?.id ?? '?')
-      return { who, y: +l.pos[1].toFixed(4), top: +l.y[1].toFixed(4), sig: `${who} ${l.type} ${l.pos.map((v) => v.toFixed(3)).join(',')} r${l.range.toFixed(2)} y${l.y.map((v) => v.toFixed(2)).join('..')} e${(l.color.r + l.color.g + l.color.b).toFixed(2)}` }
+      return { who, y: +l.pos[1].toFixed(4), top: +l.y[1].toFixed(4), range: +l.range.toFixed(4), sig: `${who} ${l.type} ${l.pos.map((v) => v.toFixed(3)).join(',')} r${l.range.toFixed(2)} y${l.y.map((v) => v.toFixed(2)).join('..')} e${(l.color.r + l.color.g + l.color.b).toFixed(2)}` }
     })
   }
-  return { flat: list({}), tall: list({ height: 3.35 }), vault: list({ vault: { axis: 'x', rise: 1 } }) }
+  return { flat: list({}), tall: list({ height: 3.35 }), vault: list({ vault: { axis: 'x', rise: 1 } }), high: list({ height: 4.4 }) }
 })
 // The list of the plan at the default height, as computed before lights followed the ceiling (commit 72108b3)
 const LIT_BEFORE = [
@@ -251,6 +251,15 @@ ok(
 ok(
   tall.lowcl?.up === 0 && tall.lowcl.top === 2.65 && tall['alarm>low']?.top === 2.65 && tall['alarm>tall']?.top === 3.4 && tall['door>low']?.up > 0 && tall['door>low'].top === 2.65 && tall['door>tall']?.up === 0 && tall['door>tall'].top === 3.4,
   `The room beside it keeps its own ceiling: its lamp, its alarm light and the light entering through the door stop at 2.65 m, the light it sends into the tall room and the alarm light there reach 3.4 m (${JSON.stringify(tall['door>low'])} / ${JSON.stringify(tall['door>tall'])})`,
+)
+// The shader fades a light out at its range (FRAG_MAIN: win), so a source that rises must reach that much further, or the
+// floor under a high ceiling goes dark while the fixture glows
+const reach = (list) => Object.fromEntries(list.map((l, i) => [l.who, { more: +(l.range - lit.flat[i].range).toFixed(3), range: l.range, y: l.y }]))
+const tallReach = reach(lit.tall)
+const high = reach(lit.high)
+ok(
+  sameOrder(lit.tall) && sameOrder(lit.high) && HUNG.every((id) => tallReach[id]?.more === 0.75 && high[id]?.more === 1.8 && high[id].range > high[id].y + 1) && ['floor', 'wall', 'led', 'lowcl'].every((id) => tallReach[id]?.more === 0 && high[id]?.more === 0),
+  `A lamp that hangs higher reaches as much further, so its light still falls on the floor (4.4 m room: spot at ${high.dl?.y} m with a range of ${high.dl?.range} m, ceiling light at ${high.cl?.y} m with ${high.cl?.range} m)`,
 )
 const vaulted = moved(lit.vault)
 ok(
