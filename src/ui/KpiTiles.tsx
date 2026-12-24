@@ -55,22 +55,38 @@ function SecurityTile() {
   )
 }
 
+/** Width of the drill-down list in pixels (w-[360px] below) */
+const LIST_W = 360
+
 /**
  * Drill-down tile: clicking "Devices running" opens a list of the devices behind the count. Each row shows the item's
  * name and HA state, a power button, and a click that selects the item in the 3D view and focuses its room (the same
  * navigation as the search palette and the dashboard). Uses useHomeTotals > devicesOnItems so the number and the rows
- * always agree.
+ * always agree. Escape closes the list and gives the focus back to the tile; the key stops there, so it does not also
+ * clear the selection (App.tsx). The list hangs from the tile's right edge, or from its left edge when the tile has wrapped to
+ * the start of a row and the list would leave the screen.
  */
 function RunningDevicesTile({ devices }: { devices: RunningDevice[] }) {
   const [open, setOpen] = useState(false)
+  const [fromLeft, setFromLeft] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useEffect(() => {
     if (!open) return
     const onDown = (e: PointerEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      e.stopPropagation()
+      setOpen(false)
+      ref.current?.querySelector<HTMLElement>('#kpi-devices')?.focus()
+    }
     window.addEventListener('pointerdown', onDown, true)
-    return () => window.removeEventListener('pointerdown', onDown, true)
+    window.addEventListener('keydown', onKey, true)
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true)
+      window.removeEventListener('keydown', onKey, true)
+    }
   }, [open])
   const go = (item: RunningDevice['item']) => {
     const L = useLayout.getState()
@@ -87,7 +103,10 @@ function RunningDevicesTile({ devices }: { devices: RunningDevice[] }) {
       <button
         type="button"
         id="kpi-devices"
-        onClick={() => setOpen((o) => !o)}
+        onClick={(e) => {
+          setFromLeft(e.currentTarget.getBoundingClientRect().right < LIST_W + 16)
+          setOpen((o) => !o)
+        }}
         aria-expanded={open}
         title={t('Devices running')}
         className="glass flex items-center gap-2.5 rounded-2xl py-2 pl-2 pr-3 text-left xl:gap-3 xl:py-2.5 xl:pl-2.5 xl:pr-4"
@@ -102,7 +121,7 @@ function RunningDevicesTile({ devices }: { devices: RunningDevice[] }) {
         </div>
       </button>
       {open && (
-        <div className="glass absolute right-0 top-[calc(100%+8px)] z-50 w-[360px] max-w-[calc(100vw-32px)] rounded-2xl p-2" role="dialog" aria-label={t('Devices running')}>
+        <div className={`glass absolute top-[calc(100%+8px)] z-50 w-[360px] max-w-[calc(100vw-32px)] rounded-2xl p-2 ${fromLeft ? 'left-0' : 'right-0'}`} role="dialog" aria-label={t('Devices running')}>
           <div className="max-h-[min(60dvh,420px)] overflow-y-auto">
             {devices.length === 0 ? (
               <p className="px-3 py-4 text-center text-[12px] text-ink-3">{t('Nothing running')}</p>

@@ -1,6 +1,7 @@
 // Devices running KPI drill-down: the count matches the rows, the rows exclude lights and off devices, the power button
 // switches a device off (count and list follow), clicking a row selects the item in the home and closes the popover,
-// clicking outside closes it. `npm run dev` must be running first. Run: npm run check:devices
+// clicking outside closes it, Escape closes it and gives the focus back to the tile, and at the narrowest width that shows
+// the tiles the list stays on screen. `npm run dev` must be running first. Run: npm run check:devices
 import { chromium } from 'playwright'
 
 const BASE = process.env.HOMESCAPE_URL ?? 'http://localhost:5190/'
@@ -78,6 +79,35 @@ await p.waitForSelector('[role="dialog"][aria-label="Devices running"]')
 await p.mouse.click(800, 700)
 await p.waitForTimeout(300)
 ok(!(await p.$('[role="dialog"][aria-label="Devices running"]')), 'Clicking outside closes the drill-down')
+
+// Escape closes it and the focus goes back to the tile, from the tile and from inside the list.
+const DIALOG = '[role="dialog"][aria-label="Devices running"]'
+const focused = () => p.evaluate(() => document.activeElement?.id ?? '')
+await p.evaluate(() => window.__homescape.getState().layout.select({ type: 'item', id: 'tv' }))
+await p.click('#kpi-devices')
+await p.waitForSelector(DIALOG)
+await p.keyboard.press('Escape')
+await p.waitForTimeout(300)
+ok(!(await p.$(DIALOG)), 'Escape closes the drill-down')
+ok((await focused()) === 'kpi-devices', `Escape leaves the focus on the tile (${await focused()})`)
+await p.click('#kpi-devices')
+await p.waitForSelector(DIALOG)
+await p.locator(`${DIALOG} button[title="Show in the home"]`).first().focus()
+await p.keyboard.press('Escape')
+await p.waitForTimeout(300)
+ok(!(await p.$(DIALOG)), 'Escape closes the drill-down from a row')
+ok((await focused()) === 'kpi-devices', `Escape from a row returns the focus to the tile (${await focused()})`)
+const kept = await p.evaluate(() => window.__homescape.getState().layout.selection)
+ok(kept?.type === 'item' && kept.id === 'tv', `Escape closes only the drill-down, the selection stays (${JSON.stringify(kept)})`)
+
+// The narrowest width that shows the tiles: they wrap, and the list must stay on screen whichever tile row it hangs from.
+await p.setViewportSize({ width: 1024, height: 768 })
+await p.waitForTimeout(600)
+await p.click('#kpi-devices')
+await p.waitForSelector(DIALOG)
+const box = await p.locator(DIALOG).boundingBox()
+ok(box && box.x >= 0 && box.x + box.width <= 1024 && box.y + box.height <= 768, `The drill-down stays on screen at 1024 wide (${JSON.stringify(box)})`)
+await p.keyboard.press('Escape')
 
 ok(errors.length === 0, `No page errors (${errors.slice(0, 3).join(' / ')})`)
 await b.close()
