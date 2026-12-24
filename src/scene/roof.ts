@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { isOutdoor, rectsOf, WALL_H, WALL_T } from '@/model/geometry'
+import { isOutdoor, plateHeight, rectsOf, WALL_T } from '@/model/geometry'
 import type { Item, Level, Rect } from '@/model/types'
 
 /*
@@ -59,6 +59,8 @@ export function roofGeometry(level: Level, above: Level[], style: 'tile' | 'conc
   if (!own.length) return null
   const cover = above.flatMap(indoorRects)
   if (style === 'concrete') return flatRoof(level, own, cover)
+  // The roof sits on the highest ceiling of the floor (Room.height); the exterior walls of lower rooms rise to it
+  const WH = plateHeight(level.rooms)
   const CELL = cellFor([...own, ...cover])
   // Eaves overhang is a multiple of the grid step (40-50 cm)
   const r = Math.max(1, Math.round(ROOF_OVERHANG / CELL))
@@ -135,7 +137,7 @@ export function roofGeometry(level: Level, above: Level[], style: 'tile' | 'conc
   // Height: at the eaves edge below the wall top by the slope over the overhang, rising inwards; the top (ridge) at most
   // ROOF_MAX (the limit lies on a grid line, so the edge of the flat part is not a jagged line either)
   const cap = Math.round((ROOF_MAX / ROOF_PITCH + OVER) / CELL)
-  const hOf = (d: number) => WALL_H + LIFT + ROOF_PITCH * (Math.min(d, cap) * CELL - OVER)
+  const hOf = (d: number) => WH + LIFT + ROOF_PITCH * (Math.min(d, cap) * CELL - OVER)
   const vid = new Int32Array(vx * (nz + 1)).fill(-1)
   const pos: number[] = []
   const vert = (i: number, j: number) => {
@@ -199,9 +201,9 @@ export function roofGeometry(level: Level, above: Level[], style: 'tile' | 'conc
       const j = Math.floor((it.z - minZ) / CELL)
       const k = j * nx + i
       if (i < 0 || j < 0 || i >= nx || j >= nz || !roofed[k]) return []
-      return [{ x: it.x, z: it.z, y0: WALL_H - 0.1, y1: hOf(dc[k] - 0.5) + 0.7 }]
+      return [{ x: it.x, z: it.z, y0: WH - 0.1, y1: hOf(dc[k] - 0.5) + 0.7 }]
     })
-  let maxY = WALL_H
+  let maxY = WH
   for (let k = 1; k < pos.length; k += 3) maxY = Math.max(maxY, pos[k])
   return { top, trim, chimneys, box: { minX, maxX, minZ, maxZ, maxY } }
 }
@@ -212,6 +214,7 @@ export function roofGeometry(level: Level, above: Level[], style: 'tile' | 'conc
  * The slab is merged into greedy rectangles on the grid (few triangles).
  */
 function flatRoof(level: Level, own: Rect[], cover: Rect[]): RoofGeo | null {
+  const WH = plateHeight(level.rooms)
   const CELL = cellFor([...own, ...cover])
   const minX = Math.floor((Math.min(...own.map((q) => q.x)) - CELL) / CELL) * CELL
   const minZ = Math.floor((Math.min(...own.map((q) => q.z)) - CELL) / CELL) * CELL
@@ -230,7 +233,7 @@ function flatRoof(level: Level, own: Rect[], cover: Rect[]): RoofGeo | null {
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) grid[j * nx + i] = at(i, j)
   const g = (i: number, j: number) => (i < 0 || j < 0 || i >= nx || j >= nz ? 0 : grid[j * nx + i])
   if (!grid.some((v) => v === 1)) return null
-  const top = WALL_H + SLAB
+  const top = WH + SLAB
   // Slab: the longest run row by row, extended downwards at the same width
   const used = new Uint8Array(nx * nz)
   const pos: number[] = []
@@ -265,7 +268,7 @@ function flatRoof(level: Level, own: Rect[], cover: Rect[]): RoofGeo | null {
   // a 5 cm gray ledge of wall top shows at the foot of the parapet); the run ends extend by the same amount, closing corners
   const OUT = WALL_T / 2 + 0.01
   const boxes: THREE.BufferGeometry[] = []
-  const y0 = WALL_H - 0.02
+  const y0 = WH - 0.02
   const y1 = top + PARAPET_H
   const box = (x0: number, z0: number, x1: number, z1: number) => {
     const b = new THREE.BoxGeometry(Math.abs(x1 - x0), y1 - y0, Math.abs(z1 - z0))
@@ -310,6 +313,6 @@ function flatRoof(level: Level, own: Rect[], cover: Rect[]): RoofGeo | null {
   boxes.forEach((b) => b.dispose())
   const chimneys = level.items
     .filter((it: Item) => it.kind === 'fireplace' && g(Math.floor((it.x - minX) / CELL), Math.floor((it.z - minZ) / CELL)) === 1)
-    .map((it) => ({ x: it.x, z: it.z, y0: WALL_H - 0.1, y1: top + 1 }))
+    .map((it) => ({ x: it.x, z: it.z, y0: WH - 0.1, y1: top + 1 }))
   return { top: slab, trim, chimneys, box: { minX, maxX, minZ, maxZ, maxY: y1 } }
 }

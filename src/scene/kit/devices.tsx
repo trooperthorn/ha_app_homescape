@@ -1445,9 +1445,13 @@ function WallOpening({ v }: P) {
   const root = useRef<THREE.Group>(null)
   const tall = useRef<THREE.Group>(null)
   const W = v.opts.len ?? WALL_OPENING.def
-  const H = Math.min(OPENING_FULL_H, v.opts.len2 ?? OPENING_DOOR_H)
-  const half = H <= HALF_WALL_H + 0.005
-  const full = H >= OPENING_FULL_H - 0.005 || half
+  const set = Math.min(OPENING_FULL_H, v.opts.len2 ?? OPENING_DOOR_H)
+  const half = set <= HALF_WALL_H + 0.005
+  const full = set >= OPENING_FULL_H - 0.005 || half
+  // Up to the ceiling: as high as its wall (Room.height)
+  const H = full && !half ? Math.max(set, v.opts.wallH ?? set) : set
+  // No casing at an end that reaches a free end of the wall: the passage runs to the end of the wall
+  const ends = v.opts.openEnds
   useWallHeight(root, v.interior, (h) => {
     // Standing walls: the whole casing; a low or cut wall takes the casing down with it
     const top = h >= FULL_H - 0.001 ? H : Math.min(H, h)
@@ -1458,8 +1462,8 @@ function WallOpening({ v }: P) {
   return (
     <group ref={root}>
       <group ref={tall}>
-        <Box size={[0.06, H, 0.24]} position={[-W / 2, H / 2, EDGE_Z]} color={C.white} />
-        <Box size={[0.06, H, 0.24]} position={[W / 2, H / 2, EDGE_Z]} color={C.white} />
+        {ends !== 'neg' && ends !== 'both' && <Box size={[0.06, H, 0.24]} position={[-W / 2, H / 2, EDGE_Z]} color={C.white} />}
+        {ends !== 'pos' && ends !== 'both' && <Box size={[0.06, H, 0.24]} position={[W / 2, H / 2, EDGE_Z]} color={C.white} />}
         {!full && <Box size={[W + 0.06, 0.06, 0.24]} position={[0, H - 0.03, EDGE_Z]} color={C.white} />}
         {v.edit && (
           <mesh geometry={unitCube} material={openingHit} position={[0, H / 2, EDGE_Z]} scale={[W - 0.06, H, 0.1]} userData={{ selectionAid: true }} />

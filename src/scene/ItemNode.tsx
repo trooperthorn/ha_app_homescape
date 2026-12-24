@@ -12,10 +12,10 @@ import { t } from '@/i18n'
 import { isBound } from '@/model/bindings'
 import { localDomain, toggleLocal } from '@/model/localDevices'
 import { CATALOG, isLightKind, sizeOf, SOLAR_LIGHT } from '@/model/catalog'
-import { backOnWall, doorSides, HALF_WALL_H, isAperture, isOutdoor, openingOnHalfWall, snap, wallSnap } from '@/model/geometry'
+import { backOnWall, ceilingAt, doorSides, HALF_WALL_H, isAperture, isOutdoor, openingFreeEnds, openingOnHalfWall, openingWallRun, roomAt, snap, WALL_H, wallSnap } from '@/model/geometry'
 import { activeLevel, useLayout } from '@/model/layoutStore'
 import { usePlacement } from '@/model/placement'
-import { APPLIANCE_STACK, checkItem, FREE_SNAP, FREESTANDING, isWallMounted, snapsToWall, STACKABLE, surfaceAt, wallTop } from '@/model/rules'
+import { APPLIANCE_STACK, checkItem, FREE_SNAP, FREESTANDING, isWallMounted, layerOf, snapsToWall, STACKABLE, surfaceAt, wallTop } from '@/model/rules'
 import { stairsWallRuns } from '@/model/stairs'
 import { counterSink } from '@/model/counter'
 import { carryPatches, containerOf, contentsOf, DRAWER_SLIDE, interiorOf, OPENS, shelfAt, toLocal } from '@/model/containers'
@@ -105,9 +105,20 @@ function ItemNodeImpl({ item, entity, related, night, levelId, still = false, dr
   // A doorless opening in a half wall is as high as the wall
   const halfOpening = useLayout((s) => item.kind === 'door' && item.variant === 'opening' && openingOnHalfWall(item, lvOf(s)?.rooms ?? []))
   const openingHeight = halfOpening ? HALF_WALL_H : len2
+  // A doorless opening: the ends that reach a free end of its wall (no casing there) and the height of its wall
+  const isOpening = item.kind === 'door' && item.variant === 'opening'
+  const openEnds = useLayout((s) => (isOpening ? (openingFreeEnds(item, lvOf(s)?.rooms ?? []) ?? undefined) : undefined))
+  const wallH = useLayout((s) => (isOpening ? openingWallRun(item, lvOf(s)?.rooms ?? [])?.h : undefined))
+  // Items on the ceiling hang from the ceiling of their room (Room.height, Room.vault), a column reaches up to it: the
+  // models are built for WALL_H
+  const lift = useLayout((s) => {
+    if (item.kind !== 'column' && layerOf(item.kind, item.y, item.variant, item.mount) !== 'ceiling') return 0
+    const room = roomAt(lvOf(s)?.rooms ?? [], item.x, item.z)
+    return room && !isOutdoor(room) ? ceilingAt(room, item.x, item.z) - WALL_H : 0
+  })
   const opts = useMemo(
-    () => ({ len, drawers, top, body, fedAt, shape, variant, cover, len2: openingHeight, led, ledEntity, intensity, mount, beam, sinkAt, sink, dishwasher, walls, tilt, powerSource }),
-    [len, drawers, top, body, fedAt, shape, variant, cover, openingHeight, led, ledEntity, intensity, mount, beam, sinkAt, sink, dishwasher, walls, tilt, powerSource],
+    () => ({ len, drawers, top, body, fedAt, shape, variant, cover, len2: openingHeight, led, ledEntity, intensity, mount, beam, sinkAt, sink, dishwasher, walls, tilt, powerSource, openEnds, wallH }),
+    [len, drawers, top, body, fedAt, shape, variant, cover, openingHeight, led, ledEntity, intensity, mount, beam, sinkAt, sink, dishwasher, walls, tilt, powerSource, openEnds, wallH],
   )
   useCursor(hover && interactive && !busy())
   // If the quick on/off pill opens on this item, it is placed by this group's body (scene/QuickAnchor.tsx)
@@ -279,7 +290,8 @@ function ItemNodeImpl({ item, entity, related, night, levelId, still = false, dr
     <group ref={outer} position={[item.x, -drop, item.z]} rotation-y={item.rot}>
       <group
         ref={inner}
-        position={[0, y, 0]}
+        position={[0, item.kind === 'column' ? y : y + lift, 0]}
+        scale-y={item.kind === 'column' ? (WALL_H + lift) / WALL_H : 1}
         userData={{ itemId: item.id }}
         onPointerDown={interactive ? onDown : undefined}
         onPointerMove={interactive ? onMove : undefined}

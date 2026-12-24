@@ -26,7 +26,39 @@ export const WALL_CUT_H = 0.16
 /** Doors and windows start this far inside the room boundary (their geometry is drawn from the boundary, wall centered) */
 export const APERTURE_INSET = 0.21
 
+/** Limits of a room's own height (Room.height), of a vault's rise (Room.vault) and of a wall's thickness (Room.thick) */
+export const ROOM_H = { min: 2.2, max: 6 }
+export const VAULT_RISE = { min: 0.2, max: 3, def: 1 }
+export const WALL_THICK = { min: WALL_T, max: 1 }
+
 export const snap = (v: number, step: number) => Math.round(v / step) * step
+
+/** Wall and ceiling height of a room: Room.height, WALL_H when not given. */
+export const roomHeight = (room?: Pick<Room, 'height'> | null) => room?.height ?? WALL_H
+
+/**
+ * Ceiling height of the room above a point. Flat: the room's height. Vaulted (Room.vault): the ridge runs along the
+ * vault's axis through the middle of the room's bounding box, `rise` above the room's height, and the ceiling slopes down
+ * to the room's height at the two edges beside it.
+ */
+export function ceilingAt(room: Room, x: number, z: number) {
+  const h = roomHeight(room)
+  const v = room.vault
+  if (!v) return h
+  const b = rectBounds(rectsOf(room))
+  const [p, lo, hi] = v.axis === 'x' ? [z, b.minZ, b.maxZ] : [x, b.minX, b.maxX]
+  return h + v.rise * Math.max(0, 1 - Math.abs(p - (lo + hi) / 2) / ((hi - lo) / 2))
+}
+
+/**
+ * Top of the room's wall on an edge: the room's height; under a vault, a wall beside the ridge follows the ceiling there
+ * (above the room's height only on an edge inside the bounding box, as in an L). The walls across the ridge keep the
+ * room's height and carry a gable (RoomMesh > gableOf).
+ */
+const edgeTop = (room: Room, horizontal: boolean, line: number) => (room.vault && (room.vault.axis === 'x') === horizontal ? ceilingAt(room, line, line) : roomHeight(room))
+
+/** Highest ceiling of the indoor rooms: the roof sits on it, and exterior walls rise to it while the roof is on. */
+export const plateHeight = (rooms: Room[]) => Math.max(WALL_H, ...rooms.filter((r) => !isOutdoor(r)).map(roomHeight))
 
 /** Outdoor rooms: balcony and terrace (railing along the edge), garden (no walls). */
 const OUTDOOR: RoomType[] = ['balcony', 'terrace', 'garden']
@@ -115,6 +147,10 @@ export interface WallRun {
   neighbor?: string
   /** Half wall (Room.half): HALF_WALL_H high; floor items lean on it, only low wall items hang on it */
   half?: boolean
+  /** Height of the wall (m): the room's, or the taller room's for a wall between two rooms; modes 'walls' and 'house' only */
+  h?: number
+  /** Thickness when it is not WALL_T (Room.thick) */
+  t?: number
   /** Center of the part the run belongs to (for the facing-the-camera test) */
   cx: number
   cz: number
@@ -135,6 +171,11 @@ export function wallOpen(room: Room, side: Side, neighbor?: Room) {
 export function wallHalf(room: Room, side: Side, neighbor?: Room) {
   if (neighbor) return Boolean(room.half?.includes(neighbor.id) || neighbor.half?.includes(room.id))
   return Boolean(room.half?.includes(side))
+}
+
+/** Thickness of a wall (Room.thick), the same way: either room listing the other, or the room listing the side; WALL_T when not listed. */
+export function wallThick(room: Room, side: Side, neighbor?: Room) {
+  return (neighbor ? (room.thick?.[neighbor.id] ?? neighbor.thick?.[room.id]) : room.thick?.[side]) ?? WALL_T
 }
 
 /** Which wall of the room a run belongs to (Room.open entry): the room on the other side, or the side facing open space */
@@ -194,10 +235,14 @@ export function wallRuns(room: Room, rooms: Room[], mode: 'walls' | 'house' | 'o
         const prev = runs[runs.length - 1]
         const next = neighbor?.id
         const half = mode !== 'edges' && mode !== 'open' && wallHalf(room, side, neighbor)
-        if (prev && prev.side === side && Math.abs(prev.line - line) < 1e-6 && Math.abs(prev.a1 - a0) < 1e-6 && prev.interior === interior && Boolean(prev.half) === half && (!byWall || prev.neighbor === next)) {
+        const standing = mode === 'walls' || mode === 'house'
+        const h = standing ? Math.max(edgeTop(room, horizontal, line), neighbor && !isOutdoor(neighbor) ? edgeTop(neighbor, horizontal, line) : 0) : undefined
+        const thick = standing ? wallThick(room, side, neighbor) : WALL_T
+        if (prev && prev.side === side && Math.abs(prev.line - line) < 1e-6 && Math.abs(prev.a1 - a0) < 1e-6 && prev.interior === interior && Boolean(prev.half) === half && (prev.t ?? WALL_T) === thick && (!byWall || prev.neighbor === next)) {
           prev.a1 = a1
           if (prev.neighbor !== next) delete prev.neighbor
-        } else runs.push({ side, horizontal, line, a0, a1, interior, ...(next ? { neighbor: next } : {}), ...(half ? { half: true } : {}), cx: p.x + p.w / 2, cz: p.z + p.d / 2 })
+          if (h != null) prev.h = Math.max(prev.h ?? 0, h)
+        } else runs.push({ side, horizontal, line, a0, a1, interior, ...(next ? { neighbor: next } : {}), ...(half ? { half: true } : {}), ...(h != null ? { h } : {}), ...(thick !== WALL_T ? { t: thick } : {}), cx: p.x + p.w / 2, cz: p.z + p.d / 2 })
       }
     }
   }
@@ -258,7 +303,10 @@ function cutRuns(runs: WallRun[], cuts: WallRun[]): WallRun[] {
  */
 export function wallSnap(rooms: Room[], x: number, z: number, depth: number, maxDist = 0.6, width?: number, aperture = false, exact = false, top?: number, extra: WallRun[] = [], exterior = false) {
   let best: { x: number; z: number; rot: number; dist: number } | null = null
-  const inset = aperture ? APERTURE_INSET : WALL_IN + depth / 2 + 0.01
+  // A thicker wall (Room.thick) has its face further from the room boundary: wall items stand at that face
+  const thickRuns = rooms.some((r) => r.thick) ? rooms.filter((r) => !isOutdoor(r)).flatMap((r) => wallRuns(r, rooms, 'walls', true)).filter((r) => r.t) : []
+  const faceIn = (run: WallRun, a: number) =>
+    (thickRuns.find((r) => r.horizontal === run.horizontal && Math.abs(r.line - run.line) < 1e-6 && a >= r.a0 && a <= r.a1)?.t ?? WALL_T) / 2
   const ROT = WALL_ROT
   const tall = top != null && top > HALF_WALL_H - 0.02
   // extra: walls that are not rooms' walls, like the stairs' side walls (model/stairs.ts > stairsWallRuns); no door or
@@ -287,7 +335,7 @@ export function wallSnap(rooms: Room[], x: number, z: number, depth: number, max
         if (Math.abs(a - lo) < 0.3) a = lo
         else if (Math.abs(a - hi) < 0.3) a = hi
       }
-      const face = run.line - OUT[run.side] * inset
+      const face = run.line - OUT[run.side] * (aperture ? APERTURE_INSET : faceIn(run, a) + depth / 2 + 0.01)
       const dist = Math.abs((run.horizontal ? z : x) - face)
       if (dist < maxDist && (!best || dist < best.dist))
         best = run.horizontal ? { x: a, z: face, rot: ROT[run.side], dist } : { x: face, z: a, rot: ROT[run.side], dist }
@@ -365,6 +413,8 @@ export interface Opening {
   /** Bottom and top height of the opening */
   y0: number
   y1: number
+  /** A doorless opening up to the ceiling: no wall is left above it, however high the wall is */
+  full?: boolean
 }
 
 const APERTURE: Record<string, { half: number; y0: number; y1: number }> = {
@@ -436,9 +486,58 @@ export function runOpenings(run: WallRun, items: Item[]): Opening[] {
     const a = apertureOf(it)
     if (!a || a.horizontal !== run.horizontal || Math.abs(a.line - run.line) > 0.08) continue
     if (a.along < run.a0 || a.along > run.a1) continue
-    out.push({ a0: a.along - a.half, a1: a.along + a.half, y0: a.y0, y1: a.y1 })
+    out.push({ a0: a.along - a.half, a1: a.along + a.half, y0: a.y0, y1: a.y1, ...(isWallOpening(it) && a.y1 >= WALL_H - 0.005 ? { full: true } : {}) })
   }
   return out
+}
+
+/** How close to the end of its wall an opening's edge counts as reaching it (it stops WALL_IN short: rules.ts > checkItem) */
+const END_REACH = WALL_IN + 0.006
+
+/**
+ * Whether a wall run ends freely: no other wall meets it at that end (a wall between two rooms that stops where both open
+ * onto a third). An opening that reaches a free end leaves no stub of wall and no casing there (RoomMesh > pieces,
+ * openingFreeEnds): the passage runs to the end of the wall. At a corner or a T-junction the other wall stands there, so
+ * the end is not free.
+ */
+export function runFreeEnds(run: WallRun, rooms: Room[]): { start: boolean; end: boolean } {
+  const EPS = 0.01
+  const others = rooms
+    .filter((r) => !isOutdoor(r))
+    .flatMap((r) => wallRuns(r, rooms, 'walls', true))
+    // Not the run itself, nor the same wall seen from the room on the other side
+    .filter((o) => !(o.horizontal === run.horizontal && Math.abs(o.line - run.line) < EPS && o.a0 < run.a1 - EPS && o.a1 > run.a0 + EPS))
+  const met = (p: number) =>
+    others.some((o) =>
+      o.horizontal === run.horizontal
+        ? Math.abs(o.line - run.line) < EPS && (Math.abs(o.a0 - p) < EPS || Math.abs(o.a1 - p) < EPS)
+        : Math.abs(o.line - p) < EPS && run.line >= o.a0 - EPS && run.line <= o.a1 + EPS,
+    )
+  return { start: !met(run.a0), end: !met(run.a1) }
+}
+
+/** Whether an opening span reaches the start or the end of its wall run */
+export const reachesEnds = (run: Pick<WallRun, 'a0' | 'a1'>, o: Pick<Opening, 'a0' | 'a1'>) => ({ start: o.a0 <= run.a0 + END_REACH, end: o.a1 >= run.a1 - END_REACH })
+
+/**
+ * The ends of a doorless opening that reach a free end of its wall (runFreeEnds), as sides of the item: 'neg' its local
+ * -x end, 'pos' its +x end, 'both'; null when neither. The opening draws no casing there (kit/devices.tsx > WallOpening).
+ */
+export function openingFreeEnds(item: Item, rooms: Room[]): 'neg' | 'pos' | 'both' | null {
+  if (!isWallOpening(item)) return null
+  const a = apertureOf(item)
+  const run = a && openingRuns(item, rooms)[0]
+  if (!a || !run) return null
+  const reach = reachesEnds(run, { a0: a.along - a.half, a1: a.along + a.half })
+  if (!reach.start && !reach.end) return null
+  const free = runFreeEnds(run, rooms)
+  const lo = reach.start && free.start
+  const hi = reach.end && free.end
+  // Which world end the item's local -x end is: it faces the room, so it depends on which way it is turned
+  const negIsLo = a.horizontal ? Math.cos(item.rot) > 0 : Math.sin(item.rot) < 0
+  const neg = negIsLo ? lo : hi
+  const pos = negIsLo ? hi : lo
+  return neg && pos ? 'both' : neg ? 'neg' : pos ? 'pos' : null
 }
 
 /** Rooms on both sides of a door: in front (where the item is) and behind (empty space if none). Exterior door test: exteriorSide. */

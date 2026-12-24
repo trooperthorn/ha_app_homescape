@@ -2,7 +2,7 @@ import { useFrame, useThree, type ThreeElements, type ThreeEvent } from '@react-
 import { useEffect, useMemo, useRef } from 'react'
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
-import { HALF_WALL_H, inRoom, isOutdoor, rectBounds, rectsOf, runOpenings, shiftRoom, snap, WALL_CUT_H, WALL_H, WALL_IN, WALL_INNER_H, WALL_T, wallKey, wallRuns, type Opening, type Side, type WallRun } from '@/model/geometry'
+import { ceilingAt, HALF_WALL_H, inRoom, isOutdoor, plateHeight, reachesEnds, rectBounds, rectsOf, roomHeight, runFreeEnds, runOpenings, shiftRoom, snap, WALL_CUT_H, WALL_H, WALL_IN, WALL_INNER_H, WALL_T, wallKey, wallRuns, type Opening, type Side, type WallRun } from '@/model/geometry'
 import { useHa } from '@/ha/store'
 import { t } from '@/i18n'
 import { activeLevel, FLOOR_H, useLayout } from '@/model/layoutStore'
@@ -41,24 +41,63 @@ interface Piece {
   y1: number
 }
 
-function pieces(s0: number, s1: number, openings: Opening[]): Piece[] {
+/**
+ * H: the height the wall is built to. free0, free1: the run ends freely there (geometry.ts > runFreeEnds): an opening that
+ * reaches such an end takes the stub of wall beyond it too, so no post is left standing at the end of the wall.
+ */
+function pieces(run: Pick<WallRun, 'a0' | 'a1'>, openings: Opening[], H: number, free0 = false, free1 = false): Piece[] {
+  const s0 = run.a0 - WALL_IN
+  const s1 = run.a1 + WALL_IN
   const out: Piece[] = []
   let cursor = s0
   for (const op of [...openings].sort((a, b) => a.a0 - b.a0)) {
-    const o0 = Math.max(op.a0, s0)
-    const o1 = Math.min(op.a1, s1)
+    const reach = reachesEnds(run, op)
+    const o0 = free0 && reach.start ? s0 : Math.max(op.a0, s0)
+    const o1 = free1 && reach.end ? s1 : Math.min(op.a1, s1)
     if (o1 - o0 < 0.01) continue
-    if (o0 > cursor) out.push({ a0: cursor, a1: o0, y0: 0, y1: WALL_H })
+    if (o0 > cursor) out.push({ a0: cursor, a1: o0, y0: 0, y1: H })
     if (op.y0 > 0) out.push({ a0: o0, a1: o1, y0: 0, y1: op.y0 })
-    if (op.y1 < WALL_H) out.push({ a0: o0, a1: o1, y0: op.y1, y1: WALL_H })
+    if (!op.full && op.y1 < H) out.push({ a0: o0, a1: o1, y0: op.y1, y1: H })
     cursor = Math.max(cursor, o1)
   }
-  if (s1 - cursor > 0.001) out.push({ a0: cursor, a1: s1, y0: 0, y1: WALL_H })
+  if (s1 - cursor > 0.001) out.push({ a0: cursor, a1: s1, y0: 0, y1: H })
   return out
 }
 
-/** A wall run and the openings in it (passed to RoomMesh as a text signature). */
-type RunData = WallRun & { openings: Opening[] }
+/** Gable of a vaulted room (Room.vault) on a wall across its ridge: the ceiling line along the wall, peak at c */
+interface Gable {
+  c: number
+  half: number
+  rise: number
+  base: number
+}
+
+/**
+ * A wall run and the openings in it (passed to RoomMesh as a text signature). top: the height it is built to (an exterior
+ * wall rises to the highest ceiling of the floor while the roof is on); free0, free1: see pieces; gables: see Gable.
+ */
+type RunData = WallRun & { openings: Opening[]; top: number; free0?: boolean; free1?: boolean; gables?: Gable[] }
+
+/** The gable a vaulted room puts on a wall of this direction: only on the walls across its ridge. */
+function gableOf(room: Room | undefined, horizontal: boolean): Gable | null {
+  const v = room?.vault
+  if (!room || !v || isOutdoor(room) || (v.axis === 'x') === horizontal) return null
+  const b = rectBounds(rectsOf(room))
+  const [lo, hi] = horizontal ? [b.minX, b.maxX] : [b.minZ, b.maxZ]
+  return { c: (lo + hi) / 2, half: (hi - lo) / 2, rise: v.rise, base: roomHeight(room) }
+}
+
+/** Outline of the gables above a wall built to H, between s0 and s1 along it: [a, y] points, empty when nothing rises above H. */
+function gableOutline(gables: Gable[], s0: number, s1: number, H: number): [number, number][] {
+  const f = (a: number) => Math.max(H, ...gables.map((g) => g.base + g.rise * Math.max(0, 1 - Math.abs(a - g.c) / g.half)))
+  // Corners of the outline: the ends, each ridge, and where each slope comes up through the top of the wall
+  const xs = [s0, s1, ...gables.flatMap((g) => {
+    const reach = g.half * (1 - Math.max(0, H - g.base) / g.rise)
+    return [g.c, g.c - reach, g.c + reach]
+  })].filter((a) => a >= s0 && a <= s1)
+  const top = [...new Set(xs)].sort((a, b) => a - b).map((a): [number, number] => [a, f(a)])
+  return top.some(([, y]) => y > H + 0.01) ? [[s0, H], [s1, H], ...top.reverse()] : []
+}
 
 /**
  * A wall stops clicks and hover: objects behind a visible wall cannot be selected. R3F only dispatches the ray among
@@ -89,14 +128,30 @@ const pickedWallMat = mat(C.brandLight)
  */
 function Wall({ run, interior, plan, innerFull, still, fps, roomId, picked }: { run: RunData; interior: boolean; plan: boolean; innerFull: boolean; still?: boolean; fps?: boolean; roomId: string; picked: boolean }) {
   const refs = useRef<(THREE.Mesh | null)[]>([])
-  const h = useRef(WALL_H)
-  const { horizontal, side, line, a0, a1, cx, cz, openings } = run
+  const gableRef = useRef<THREE.Mesh>(null)
+  const { horizontal, side, line, a0, a1, cx, cz, openings, top: H, free0, free1, gables } = run
+  // The wall's own height (Room.height; the taller room's for a shared wall). It is built to H, which is higher for an
+  // exterior wall of a lower room: with the roof on it rises to the roof, without it stays at its own height.
+  const own = run.h ?? WALL_H
+  const h = useRef(own)
   // The wall is centered on the room boundary: an exterior wall has full thickness (half of it outside), a shared interior
   // wall only this room's half (the neighbor draws the other half, together one wall). The ends extend by WALL_IN: outer
   // corners and the inner corner of an L close, and it overlaps a straight neighboring run (same material, invisible).
-  const thick = interior ? WALL_IN : WALL_T
-  const fixed = interior ? line - OUT[side] * (WALL_IN / 2) : line
-  const parts = useMemo(() => pieces(a0 - WALL_IN, a1 + WALL_IN, openings), [a0, a1, openings])
+  const T = run.t ?? WALL_T
+  const thick = interior ? T / 2 : T
+  const fixed = interior ? line - OUT[side] * (T / 4) : line
+  const parts = useMemo(() => pieces({ a0, a1 }, openings, H, free0, free1), [a0, a1, openings, H, free0, free1])
+  // Gable of a vaulted room above the wall (Room.vault): a prism from the top of the wall up to the ceiling line
+  const gable = useMemo(() => {
+    const pts = gables?.length ? gableOutline(gables, a0 - WALL_IN, a1 + WALL_IN, own).filter(([a, y], i, all) => i === 0 || a !== all[i - 1][0] || y !== all[i - 1][1]) : []
+    if (pts.length < 3) return null
+    const g = new THREE.ExtrudeGeometry(new THREE.Shape(pts.map(([a, y]) => new THREE.Vector2(a, y))), { depth: thick, bevelEnabled: false })
+    // The shape lies along local x and is extruded along local z; a wall along world z is turned by -90° (x → z, z → -x)
+    if (horizontal) g.translate(0, 0, fixed - thick / 2)
+    else g.rotateY(-Math.PI / 2).translate(fixed + thick / 2, 0, 0)
+    return g
+  }, [gables, a0, a1, own, thick, fixed, horizontal])
+  useEffect(() => () => gable?.dispose(), [gable])
   const invalidate = useThree((s) => s.invalidate)
   const settled = useRef(false)
   // Re-layout when the pieces, the interior/exterior state or the height (half wall) change (on-demand rendering does not
@@ -105,15 +160,15 @@ function Wall({ run, interior, plan, innerFull, still, fps, roomId, picked }: { 
   useEffect(() => {
     settled.current = false
     invalidate()
-  }, [parts, interior, half, plan, innerFull, invalidate])
+  }, [parts, gable, interior, half, plan, innerFull, own, invalidate])
 
   useFrame((state, dt) => {
     const { camera } = state
-    let target = WALL_H
-    // In first person walk mode all walls are full height (no cut or low walls)
-    if (useView.getState().fps || roofView.covered) target = WALL_H
+    let target = own
+    // In first person walk mode all walls are full height (no cut or low walls); so are they under the roof
+    if (useView.getState().fps || roofView.covered) target = H
     else if (plan) target = WALL_INNER_H
-    else if (interior) target = innerFull ? WALL_H : WALL_INNER_H
+    else if (interior) target = innerFull ? own : WALL_INNER_H
     else {
       const dx = camera.position.x - cx
       const dz = camera.position.z - cz
@@ -138,10 +193,13 @@ function Wall({ run, interior, plan, innerFull, still, fps, roomId, picked }: { 
       m.scale.y = Math.max(0.001, top - p.y0)
       m.position.y = (p.y0 + top) / 2
     })
+    // The gable stands only on a wall at its own full height: it goes with a cut or low wall
+    if (gableRef.current) gableRef.current.visible = h.current >= own - 0.005
   })
 
   return (
     <group>
+      {gable && <mesh ref={gableRef} geometry={gable} material={picked ? pickedWallMat : fps ? wallFpsMat : mat(C.wall)} castShadow receiveShadow {...(still ? {} : WALL_EVENTS)} />}
       {parts.map((p, i) => {
         const mid = (p.a0 + p.a1) / 2
         const len = p.a1 - p.a0
@@ -190,6 +248,32 @@ const wallFpsMat = (() => {
   return m
 })()
 const noRaycast = () => null
+
+/**
+ * Ceiling of a vaulted room (Room.vault) over one of its rectangles, in walk mode: two slopes that meet at the ridge
+ * (geometry.ts > ceilingAt). The rectangle is split at the ridge; the faces look down, like the flat ceiling.
+ */
+function VaultCeiling({ room, rect, lift }: { room: Room; rect: Rect; lift: number }) {
+  const geo = useMemo(() => {
+    const alongX = room.vault?.axis === 'x'
+    const b = rectBounds(rectsOf(room))
+    const ridge = alongX ? (b.minZ + b.maxZ) / 2 : (b.minX + b.maxX) / 2
+    const [lo, hi] = alongX ? [rect.z, rect.z + rect.d] : [rect.x, rect.x + rect.w]
+    const cuts = [lo, ...(ridge > lo + 0.001 && ridge < hi - 0.001 ? [ridge] : []), hi]
+    const pos: number[] = []
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const [x0, x1, z0, z1] = alongX ? [rect.x, rect.x + rect.w, cuts[i], cuts[i + 1]] : [cuts[i], cuts[i + 1], rect.z, rect.z + rect.d]
+      const p = (x: number, z: number) => [x, ceilingAt(room, x, z) + lift, z]
+      pos.push(...p(x0, z0), ...p(x1, z0), ...p(x1, z1), ...p(x0, z0), ...p(x1, z1), ...p(x0, z1))
+    }
+    const g = new THREE.BufferGeometry()
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3))
+    g.computeVertexNormals()
+    return g
+  }, [room, rect, lift])
+  useEffect(() => () => geo.dispose(), [geo])
+  return <mesh geometry={geo} material={ceilingMat} />
+}
 const railGlass = new THREE.MeshStandardMaterial({ color: '#cfe6ff', transparent: true, opacity: 0.28, roughness: 0.1, depthWrite: false })
 function Railing({ run, pick, picked }: { run: RunData; pick?: (e: ThreeEvent<MouseEvent>) => void; picked?: boolean }) {
   const steel = picked ? pickedWallMat : mat(C.inkSoft)
@@ -464,7 +548,25 @@ export function RoomMesh({ room, level: fixed, still: stillProp, drop = 0 }: { r
     const l = fixed ?? activeLevel(s)
     if (!l) return '[]'
     const me = l.rooms.find((r) => r.id === room.id) ?? room
-    return JSON.stringify(wallRuns(me, wallNeighbors(l, me, s.layout), 'walls', true).map((r) => ({ ...r, openings: runOpenings(r, l.items) })))
+    const around = wallNeighbors(l, me, s.layout)
+    const plate = plateHeight(l.rooms)
+    return JSON.stringify(
+      wallRuns(me, around, 'walls', true).map((r): RunData => {
+        const openings = runOpenings(r, l.items)
+        // Free ends are only looked up for a run with an opening at one of its ends (it needs every room's walls)
+        const reach = openings.map((o) => reachesEnds(r, o))
+        const free = reach.some((e) => e.start || e.end) ? runFreeEnds(r, around) : null
+        const gables = [gableOf(me, r.horizontal), gableOf(around.find((o) => o.id === r.neighbor), r.horizontal)].filter((g) => g !== null)
+        return {
+          ...r,
+          openings,
+          top: r.interior || r.half ? (r.h ?? WALL_H) : Math.max(r.h ?? WALL_H, plate),
+          ...(free?.start ? { free0: true } : {}),
+          ...(free?.end ? { free1: true } : {}),
+          ...(gables.length ? { gables } : {}),
+        }
+      }),
+    )
   })
   const runs = useMemo(() => JSON.parse(sig) as RunData[], [sig])
   // The selected wall (Inspector > WallEdit) as this room's key of it: the wall between two rooms lights up on both sides
@@ -528,7 +630,7 @@ export function RoomMesh({ room, level: fixed, still: stillProp, drop = 0 }: { r
   useEffect(() => () => road?.tex.dispose(), [road])
   // The selection line of an outdoor area follows all edges (its runs are only the edges facing open space)
   // (an indoor room with walls left out too: the outline does not break at the open walls)
-  const edges = useMemo(() => (outdoor || room.open?.length ? wallRuns(room, [], 'edges').map((r) => ({ ...r, openings: [] })) : null), [outdoor, room])
+  const edges = useMemo(() => (outdoor || room.open?.length ? wallRuns(room, [], 'edges').map((r) => ({ ...r, openings: [], top: WALL_H })) : null), [outdoor, room])
   const drag = useRef<{ x: number; z: number; bx: number; bz: number; sx: number; sy: number; started: boolean; blocked: boolean } | null>(null)
 
   /*
@@ -667,8 +769,9 @@ export function RoomMesh({ room, level: fixed, still: stillProp, drop = 0 }: { r
           // open above the stairs (stairwell)
           (ceilHoles.length ? subtractRects(r, ceilHoles) : [r]).map((q, k) => {
             const grow = q === r ? 0.04 : 0
+            if (room.vault) return <VaultCeiling key={`c${i}-${k}`} room={room} rect={q} lift={0.001 * i} />
             return (
-              <mesh key={`c${i}-${k}`} position={[q.x + q.w / 2, WALL_H + 0.001 * i, q.z + q.d / 2]} rotation-x={Math.PI / 2} material={ceilingMat}>
+              <mesh key={`c${i}-${k}`} position={[q.x + q.w / 2, roomHeight(room) + 0.001 * i, q.z + q.d / 2]} rotation-x={Math.PI / 2} material={ceilingMat}>
                 <planeGeometry args={[q.w + grow, q.d + grow]} />
               </mesh>
             )
@@ -678,7 +781,7 @@ export function RoomMesh({ room, level: fixed, still: stillProp, drop = 0 }: { r
       {fps &&
         !outdoor &&
         rects.map((r, i) => (
-          <mesh key={`s${i}`} geometry={unitBox} material={roofShadowMat} position={[r.x + r.w / 2, WALL_H + ROOF_T / 2, r.z + r.d / 2]} scale={[r.w + WALL_T, ROOF_T, r.d + WALL_T]} castShadow raycast={noRaycast} />
+          <mesh key={`s${i}`} geometry={unitBox} material={roofShadowMat} position={[r.x + r.w / 2, roomHeight(room) + (room.vault?.rise ?? 0) + ROOF_T / 2, r.z + r.d / 2]} scale={[r.w + WALL_T, ROOF_T, r.d + WALL_T]} castShadow raycast={noRaycast} />
         ))}
     </group>
   )

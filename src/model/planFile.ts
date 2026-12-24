@@ -86,7 +86,10 @@ function room(r: unknown) {
     (o.areaId == null || typeof o.areaId === 'string') &&
     (o.parts === undefined || (Array.isArray(o.parts) && o.parts.every(rect))) &&
     texts(o.open) &&
-    texts(o.half)
+    texts(o.half) &&
+    (o.height === undefined || (num(o.height) && o.height > 0)) &&
+    (o.vault === undefined || (isObj(o.vault) && (o.vault.axis === 'x' || o.vault.axis === 'z') && num(o.vault.rise) && o.vault.rise > 0)) &&
+    (o.thick === undefined || (isObj(o.thick) && Object.values(o.thick).every((t) => num(t) && t > 0)))
   )
 }
 

@@ -50,6 +50,15 @@ export interface Room extends Rect {
    * listed in both is open.
    */
   half?: string[]
+  /** Wall and ceiling height (m); WALL_H when not given (geometry.ts > roomHeight). A wall between two rooms is as high as the taller one. */
+  height?: number
+  /**
+   * Vaulted ceiling: a ridge along the axis ('x' or 'z') through the middle of the room, `rise` (m) above `height`; the
+   * ceiling slopes down to `height` on both sides (geometry.ts > ceilingAt). The walls under the ridge ends become gables.
+   */
+  vault?: { axis: 'x' | 'z'; rise: number }
+  /** Thicker walls (a fireplace wall, a chase): thickness (m) by the same keys as `open`; WALL_T when not listed (geometry.ts > wallThick) */
+  thick?: Record<string, number>
 }
 
 export type ItemKind =

@@ -1,5 +1,5 @@
 import { CATALOG, isWallOpening } from './catalog'
-import { apertureOf, HALF_WALL_H, isAperture, isOutdoor, isStreetSurface, wallKey, wallRuns, type Side, type WallRun } from './geometry'
+import { apertureOf, HALF_WALL_H, isAperture, isOutdoor, isStreetSurface, WALL_IN, WALL_T, WALL_THICK, wallKey, wallRuns, type Side, type WallRun } from './geometry'
 import { isWallMounted, wallSpan } from './rules'
 import type { Item, Level, Room } from './types'
 
@@ -26,6 +26,8 @@ export interface RoomWall {
   state: WallState
   /** state === 'open' */
   open: boolean
+  /** Thickness (m): Room.thick, WALL_T when not set */
+  thick: number
 }
 
 /** Whether the room has walls or railings that can be left out (not a garden or a street surface). */
@@ -42,7 +44,7 @@ export function roomWalls(room: Room, rooms: Room[]): RoomWall[] {
       const key = wallKey(r)
       const len = r.a1 - r.a0
       const state: WallState = open ? 'open' : r.half ? 'half' : 'wall'
-      const w = out.get(key) ?? { key, neighbor: r.neighbor ? rooms.find((o) => o.id === r.neighbor) : undefined, side: r.side, length: 0, state, open, longest: 0 }
+      const w = out.get(key) ?? { key, neighbor: r.neighbor ? rooms.find((o) => o.id === r.neighbor) : undefined, side: r.side, length: 0, state, open, thick: r.t ?? WALL_T, longest: 0 }
       w.length += len
       if (len > w.longest) {
         w.longest = len
@@ -55,7 +57,7 @@ export function roomWalls(room: Room, rooms: Room[]): RoomWall[] {
   add(wallRuns(room, rooms, 'open', true), true)
   // Rooms first (by name), then the edges facing open space clockwise from the back
   return [...out.values()]
-    .map(({ key, neighbor, side, length, state, open }) => ({ key, neighbor, side, length, state, open }))
+    .map(({ key, neighbor, side, length, state, open, thick }) => ({ key, neighbor, side, length, state, open, thick }))
     .sort((a, b) => (a.neighbor && b.neighbor ? a.neighbor.name.localeCompare(b.neighbor.name) : a.neighbor ? -1 : b.neighbor ? 1 : SIDES.indexOf(a.side) - SIDES.indexOf(b.side)))
 }
 
@@ -71,7 +73,40 @@ function onRun(it: Item, r: WallRun) {
   if (Math.abs(Math.abs(face) - 1) > 0.01) return false
   const perp = r.horizontal ? it.z : it.x
   const along = r.horizontal ? it.x : it.z
-  return Math.abs(perp - r.line) < CATALOG[it.kind].size[1] / 2 + 0.15 && along >= r.a0 - 0.05 && along <= r.a1 + 0.05
+  return Math.abs(perp - r.line) < (r.t ?? WALL_T) / 2 - WALL_IN + CATALOG[it.kind].size[1] / 2 + 0.15 && along >= r.a0 - 0.05 && along <= r.a1 + 0.05
+}
+
+/**
+ * The level with a wall of the room set to a thickness (Room.thick; null: the usual WALL_T). Kept in this room's list
+ * only, like withWalls. Items that stand against the wall or hang on it (on either side) move with its faces.
+ */
+export function withThick(level: Level, roomId: string, key: string, t: number | null): Level {
+  const room = level.rooms.find((r) => r.id === roomId)
+  if (!room) return level
+  const runs = wallRuns(room, level.rooms, 'walls', true).filter((r) => wallKey(r) === key)
+  const next = Math.min(WALL_THICK.max, Math.max(WALL_THICK.min, t ?? WALL_T))
+  const set = (r: Room, k: string, v: number | null): Room => {
+    const { thick: _t, ...rest } = r
+    const list = { ...r.thick }
+    if (v == null) delete list[k]
+    else list[k] = v
+    return Object.keys(list).length ? { ...rest, thick: list } : rest
+  }
+  const rooms = level.rooms.map((r) => (r.id === roomId ? set(r, key, next === WALL_T ? null : next) : r.id === key && r.thick?.[roomId] != null ? set(r, roomId, null) : r))
+  const items = level.items.map((it) => {
+    if (isAperture(it.kind) || !(CATALOG[it.kind].wall || isWallMounted(it.kind, it.variant, it.mount))) return it
+    const run = runs.find((r) => {
+      const face = r.horizontal ? Math.cos(it.rot) : Math.sin(it.rot)
+      const perp = r.horizontal ? it.z : it.x
+      const along = r.horizontal ? it.x : it.z
+      return Math.abs(Math.abs(face) - 1) < 0.01 && Math.abs(Math.abs(perp - r.line) - ((r.t ?? WALL_T) / 2 + CATALOG[it.kind].size[1] / 2 + 0.01)) < 0.03 && along >= r.a0 - 0.05 && along <= r.a1 + 0.05
+    })
+    if (!run) return it
+    // The item faces away from the wall: it moves that way by half the change in thickness
+    const d = (next - (run.t ?? WALL_T)) / 2
+    return { ...it, x: it.x + Math.sin(it.rot) * d, z: it.z + Math.cos(it.rot) * d }
+  })
+  return { ...level, rooms, items }
 }
 
 /** Whether the item still fits on a half wall: a doorless opening, or a wall-mounted item whose top is below the wall's top (a plug, a strip). */

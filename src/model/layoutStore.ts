@@ -12,7 +12,7 @@ import { mergeRooms } from './merge'
 import { edgePatch, shiftItemsWithEdge, type Edge } from './resize'
 import { uid } from './ids'
 import { buildingBase, clampFloor } from './apartment'
-import { isSide, withWalls, type WallState } from './walls'
+import { isSide, withThick, withWalls, type WallState } from './walls'
 import type { DashboardLayout, Item, ItemKind, Layout, Level, Rect, Room, Selection } from './types'
 
 /*
@@ -180,6 +180,8 @@ interface LayoutState {
   removePart: (roomId: string, index: number) => void
   /** Sets walls of the room to standing, half or left out, in one undo step (model/walls.ts > withWalls) */
   setWalls: (roomId: string, keys: string[], state: WallState) => void
+  /** Thickness of a wall of the room (m; null: the usual). Items on the wall move with its faces (model/walls.ts > withThick). */
+  setWallThick: (roomId: string, key: string, t: number | null) => void
 
   addItem: (kind: ItemKind, x: number, z: number, rot?: number, entityId?: string | null, y?: number, extra?: Partial<Item>) => string
   updateItem: (id: string, patch: Partial<Item>, record?: boolean) => void
@@ -431,6 +433,7 @@ export const useLayout = create<LayoutState>()(
             return { ...l, rooms, items: l.items.filter((it) => !gone.has(it.id)) }
           }),
         setWalls: (roomId, keys, state) => change((l) => withWalls(l, roomId, keys, state)),
+        setWallThick: (roomId, key, t) => change((l) => withThick(l, roomId, key, t)),
         mergeRooms: (ids) => {
           const level = activeLevel(get())
           if (!level || mergeRooms(level, ids) === level) return
