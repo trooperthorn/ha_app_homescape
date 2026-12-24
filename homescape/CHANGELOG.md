@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.0.1
+
+- This is a fork of Homescape. It installs next to the original app under its own name and builds from
+  the fork's main branch.
+
 ## 0.7.0
 
 - **Merge rooms** ([#29](https://github.com/muratozturkdev/homescape/issues/29)): rooms that touch become one room of any

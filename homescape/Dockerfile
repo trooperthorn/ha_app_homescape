@@ -1,9 +1,9 @@
 # Stage 1: the web app. Uses the files in ./www when present (npm run build:app), else builds them from the repository.
-# HOMESCAPE_REF is the release tag, so installing or updating the app builds exactly that version and nothing pushed to
-# main after it. Raise it with every release (CONTRIBUTING.md > Releases).
+# This fork builds its own main branch: what is merged there is what an install or an update gets. Home Assistant offers an
+# update only when the version in config.yaml changes; that change also makes Docker run the build again, not reuse it.
 FROM node:22-alpine AS web
-ARG HOMESCAPE_REPO=https://github.com/muratozturkdev/homescape
-ARG HOMESCAPE_REF=v0.7.0
+ARG HOMESCAPE_REPO=https://github.com/trooperthorn/ha_app_homescape
+ARG HOMESCAPE_REF=main
 COPY . /files
 RUN if [ -f /files/www/index.html ]; then \
       cp -r /files/www /out; \
