@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026.12.24.2
+
+- **Open Homescape on a room from a link**: a dashboard button that navigates to Homescape with a `room` value at the
+  end of its path, for example `?room=kitchen`, opens it on that room: its home and floor, the camera on the room and
+  its card open. The value can be the Home Assistant area, the room id or the room name. See
+  [docs/home-assistant.md](https://github.com/trooperthorn/ha_app_homescape/blob/main/docs/home-assistant.md).
+
 ## 2026.12.24.1
 
 - Versions of this fork are now dates: year, month, day and a counter for that day.

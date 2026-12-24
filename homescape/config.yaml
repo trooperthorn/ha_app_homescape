@@ -1,5 +1,5 @@
 name: Homescape (fork)
-version: "2026.12.24.1"
+version: "2026.12.24.2"
 slug: homescape_fork
 description: Your home as a live 3D dollhouse in the Home Assistant sidebar
 url: https://github.com/trooperthorn/ha_app_homescape
