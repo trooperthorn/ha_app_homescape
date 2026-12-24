@@ -77,8 +77,10 @@ export async function openPdf(file: Blob): Promise<PdfDocument> {
   if (file.size > MAX_FILE_MB * 1024 * 1024) throw new UserError(t('The file is too large. Use a PDF under {size} MB.', { size: MAX_FILE_MB }))
   const data = new Uint8Array(await file.arrayBuffer())
   const port = new Worker()
-  // Without this, a worker that cannot start or runs out of memory would never answer
+  // Without this, a worker that cannot start or runs out of memory would never answer, and neither would one that is closed
+  let fail: (error: UserError) => void = () => {}
   const failure = new Promise<never>((_, reject) => {
+    fail = reject
     port.addEventListener('error', (event) => {
       console.warn(event.message)
       reject(damaged())
@@ -109,6 +111,7 @@ export async function openPdf(file: Blob): Promise<PdfDocument> {
   const close = () => {
     if (closed) return
     closed = true
+    fail(damaged())
     // Cleans up fonts and pages, but a hanging worker would never answer
     const answered = task.destroy().catch(() => {})
     void Promise.race([answered, new Promise((resolve) => window.setTimeout(resolve, CLOSE_TIMEOUT))]).then(() => {
@@ -157,8 +160,13 @@ export async function openPdf(file: Blob): Promise<PdfDocument> {
       image: async (number, name) => {
         const unusable = t('This PDF page is empty, or its picture is too large to open. Save the page as an image and use that instead.')
         try {
-          // Before drawing: a page with other marks on it would open without its picture. Any other error is one that the page opens with.
-          if (await dropsPicture(number).catch(() => false)) throw new UserError(unusable)
+          // Before drawing: a page with other marks on it would open without its picture. Any other error in the page is one that it
+          // opens with, but not a reading that takes too long or a worker that failed: drawing would only wait for the same again.
+          const dropsIt = await dropsPicture(number).catch((error: unknown) => {
+            if (error instanceof UserError) throw error
+            return false
+          })
+          if (dropsIt) throw new UserError(unusable)
           const canvas = await render(number, ({ width, height }) => pageScale(width, height))
           return await pageFile(canvas, name, unusable)
         } catch (error) {

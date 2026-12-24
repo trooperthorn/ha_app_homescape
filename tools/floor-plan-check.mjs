@@ -3247,6 +3247,14 @@ for (const granted of [false, true]) {
   const scan = await open(scannedPdf(), [[.3, .5], [.9, .9]])
   const japanese = await open(japanesePdf(), points)
   report(scan.colors === '0,255' && japanese.colors === plain.colors && [...new Set(loaded)].sort().join() === '90ms-RKSJ-H.bcmap,Adobe-Japan1-UCS2.bcmap,jbig2.wasm', `scanned pages and Japanese text use the decoders and character maps that come with Homescape (${scan.error ?? scan.colors}; ${japanese.error ?? ''}; ${loaded.join()})`)
+  const closedEarly = await tab.evaluate(async (data) => {
+    const document = await (await import('/src/model/floorPlanPdf.ts')).openPdf(new Blob([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))]))
+    const from = performance.now()
+    window.setTimeout(document.close, 0)
+    const message = await document.image(1, 'plan').then(() => 'opened', (error) => error.message)
+    return { message, ms: Math.round(performance.now() - from) }
+  }, makePdf([{ draw: planPage() }]).toString('base64'))
+  report(/may be damaged/.test(closedEarly.message) && closedEarly.ms < 5000, `a PDF closed while its page is opened answers at once (${closedEarly.message}, ${closedEarly.ms} ms)`)
   await tab.waitForTimeout(1500)
   const workers = tab.workers().filter((worker) => /pdf[.]worker/.test(worker.url())).length
   await tab.route(/pdf[.]worker/, (route) => route.abort())
