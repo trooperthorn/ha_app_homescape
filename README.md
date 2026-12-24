@@ -67,6 +67,8 @@ entities; you shape it further directly in 3D.
   AI too.
 - **Everywhere you are**: the plan syncs to your Home Assistant user, works on tablets and phones (touch friendly, can be
   added to the home screen) and opens right in the Home Assistant sidebar.
+- **Open a room from a dashboard**: a Home Assistant dashboard button can open Homescape on one room, with the camera on
+  it and its card open. See [opening a room from a dashboard](docs/home-assistant.md#opening-a-room-from-a-dashboard).
 - **14 languages**: English, Deutsch, Español, Français, Italiano, Nederlands, Polski, Português, Русский, Türkçe,
   हिन्दी, 日本語, 한국어, 中文. The device (or Home Assistant) language is used automatically.
 - **Fully local**: Homescape is static files served by your Home Assistant and runs in your browser. It talks only to

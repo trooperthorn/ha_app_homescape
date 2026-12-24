@@ -94,6 +94,34 @@ where your phone offers it, or open Home Assistant in Chrome and add it to the h
   The development server (`npm run dev` with `HA_URL` in `.env.local`) proxies Home Assistant, so no CORS setting is
   needed there.
 
+## Opening a room from a dashboard
+
+Homescape opens on one room when its address carries a `room` value. A button on a Home Assistant dashboard can do that
+with a navigate action:
+
+```yaml
+type: button
+name: Kitchen
+icon: mdi:stove
+tap_action:
+  action: navigate
+  navigation_path: /homescape?room=kitchen
+```
+
+- `/homescape` is the sidebar path of the HACS integration. For the app or a Webpage dashboard, open Homescape from the
+  sidebar and use the path your browser shows.
+- The value is the Home Assistant area id of the room (**Settings > Areas**; `kitchen` for an area named Kitchen). The
+  room linked to that area opens. If no room is linked to it, the room with that id in the plan opens, then the room
+  whose name gives that area id ("Living Room" is `living_room`). Rooms on every floor and in every home are searched.
+- Homescape switches to the room's home and floor, leaves the Dashboard view, moves the camera to the room and opens
+  its card in the right panel. This happens once, when Homescape loads. A value that matches no room changes nothing.
+- Opened directly (not inside Home Assistant), Homescape reads the value from its own address: `index.html?room=kitchen`
+  or `index.html#room=kitchen`. Signing in through Home Assistant's login page keeps `?room=` but drops `#room=`.
+- UNVERIFIED: the link was tested on the development server and inside a test page of the same origin, not from a
+  dashboard of a real Home Assistant. The link is applied to the plan this browser has when Homescape starts: on a
+  device that opens Homescape for the first time, the plan may arrive from Home Assistant after that, and the link may
+  only work from the second opening on.
+
 ## Where your data lives
 
 Homescape has no server and no account, and nothing leaves your network. To start from a picture of your home, see
