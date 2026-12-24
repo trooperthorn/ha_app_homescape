@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026.12.24.1
+
+- Versions of this fork are now dates: year, month, day and a counter for that day.
+- **Large scanned PDF sheets** open in the floor plan import: a picture inside a page may now have up to 160 megapixels
+  (a 36 x 24 inch sheet scanned at 400 dpi has 138). A page whose picture is still too large now says so instead of
+  opening without it. Such sheets need a lot of memory, so open them on a computer, not on a phone or tablet.
+- **Devices running** on the Dashboard opens a list of the devices behind the count, each with a power button and a
+  jump to the item in the home. Escape closes the list. From [LJ7782](https://github.com/LJ7782/homescape).
+- The roof follows right away when the ceiling height of a room changes.
+- Ceiling lights and ceiling fans in a room with a higher or vaulted ceiling light the room from where they hang, up to
+  that ceiling.
+
 ## 0.7.0.1
 
 - This is a fork of Homescape. It installs next to the original app under its own name and builds from
