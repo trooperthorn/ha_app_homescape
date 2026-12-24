@@ -1,4 +1,4 @@
 # Home Assistant app repository: add this repository's URL in Settings > Apps > Install app > (top-right menu) Repositories
-name: Homescape
-url: https://github.com/muratozturkdev/homescape
-maintainer: Homescape contributors
+name: Homescape (fork)
+url: https://github.com/trooperthorn/ha_app_homescape
+maintainer: trooperthorn
