@@ -3,7 +3,7 @@ import { chromium } from 'playwright'
 import { drawSample, sampleAccuracy, SAMPLE_STYLES } from './floor-plan-samples.mjs'
 import { drawRandomPlan, scorePlan } from './floor-plan-set.mjs'
 import { avifImage, claiming, heicImage, heifBox, hostileSvg, svgFile, svgWalls } from './floor-plan-images.mjs'
-import { hostilePdf, hugePicturePdf, japanesePdf, lockedPdf, makePdf, planPage, scannedPdf } from './floor-plan-pdf.mjs'
+import { hostilePdf, hugePicturePdf, japanesePdf, largeScanPdf, lockedPdf, makePdf, planPage, scannedPdf } from './floor-plan-pdf.mjs'
 
 const BASE = process.env.HOMESCAPE_URL ?? 'http://localhost:5190/'
 let failures = 0
@@ -3230,6 +3230,7 @@ for (const granted of [false, true]) {
     ['locked', lockedPdf(), /protected with a password/],
     ['empty', makePdf([{}]), /is empty/],
     ['huge picture', hugePicturePdf(), /picture is too large/],
+    ['huge picture in a drawing', hugePicturePdf(planPage()), /picture is too large/],
     ['tiny page', makePdf([{ w: 4, h: 4, draw: planPage() }]), /unusual size/],
     ['strip', makePdf([{ w: 9000, h: 20, draw: planPage() }]), /unusual size/],
     ['endless page', makePdf([{ w: 1000000, h: 1000000, draw: planPage() }]), /unusual size/],
@@ -3239,9 +3240,13 @@ for (const granted of [false, true]) {
   }
   const tooLarge = await tab.evaluate(async () => (await import('/src/model/floorPlanPdf.ts')).openPdf({ size: 51 * 1024 * 1024 }).then(() => '', (error) => error.message))
   report(!messages.length && /under 50 MB/.test(tooLarge), `PDFs that cannot be used say why ${messages.join('; ')}`)
+  const largeScan = await open(largeScanPdf(), [[.5, .5], [.02, .5]])
+  report(largeScan.colors === '0,255' && largeScan.w * largeScan.h > 7_900_000, `a large sheet scanned at 400 dpi opens (${largeScan.error ?? largeScan.colors})`)
+  const sloppy = await open(makePdf([{ draw: `/Missing Do ${planPage()}` }]), points)
+  report(sloppy.colors === plain.colors, `a page with an error in it still opens without that part (${sloppy.error ?? sloppy.colors})`)
   const scan = await open(scannedPdf(), [[.3, .5], [.9, .9]])
   const japanese = await open(japanesePdf(), points)
-  report(scan.colors === '0,255' && japanese.colors === plain.colors && loaded.sort().join() === '90ms-RKSJ-H.bcmap,Adobe-Japan1-UCS2.bcmap,jbig2.wasm', `scanned pages and Japanese text use the decoders and character maps that come with Homescape (${scan.error ?? scan.colors}; ${japanese.error ?? ''}; ${loaded.join()})`)
+  report(scan.colors === '0,255' && japanese.colors === plain.colors && [...new Set(loaded)].sort().join() === '90ms-RKSJ-H.bcmap,Adobe-Japan1-UCS2.bcmap,jbig2.wasm', `scanned pages and Japanese text use the decoders and character maps that come with Homescape (${scan.error ?? scan.colors}; ${japanese.error ?? ''}; ${loaded.join()})`)
   await tab.waitForTimeout(1500)
   const workers = tab.workers().filter((worker) => /pdf[.]worker/.test(worker.url())).length
   await tab.route(/pdf[.]worker/, (route) => route.abort())

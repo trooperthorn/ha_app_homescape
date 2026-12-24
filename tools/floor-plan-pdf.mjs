@@ -52,9 +52,14 @@ export const lockedPdf = () => makePdf([{ draw: planPage() }], {
   trailer: `/ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>] /Encrypt << /Filter /Standard /V 1 /R 2 /P -4 /O <${'ab'.repeat(32)}> /U <${'cd'.repeat(32)}> >>`,
 })
 
-/** Its only picture has more pixels than are decoded */
-export const hugePicturePdf = () => makePdf([{ draw: 'q 800 0 0 500 20 20 cm /Big Do Q', more: '/Resources << /XObject << /Big 3 0 R >> >>' }], {
+/** Its only picture has more pixels than are decoded. `draw` adds what a plotted sheet has around its picture. */
+export const hugePicturePdf = (draw = '') => makePdf([{ draw: `q 800 0 0 500 20 20 cm /Big Do Q ${draw}`, more: '/Resources << /XObject << /Big 3 0 R >> >>' }], {
   objects: [stream('/Type /XObject /Subtype /Image /Width 20000 /Height 20000 /BitsPerComponent 1 /ColorSpace /DeviceGray', 'x')],
+})
+
+/** A sheet of 36 x 24 inches scanned at 400 dpi: one black picture of 137.6 million pixels inside a white margin */
+export const largeScanPdf = () => makePdf([{ w: 2592, h: 1728, draw: 'q 2192 0 0 1328 200 200 cm /Scan Do Q', more: '/Resources << /XObject << /Scan 3 0 R >> >>' }], {
+  objects: [stream('/Type /XObject /Subtype /Image /Width 14375 /Height 9574 /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /CCITTFaxDecode /DecodeParms << /K -1 /Columns 14375 /Rows 9574 /BlackIs1 true >>', `${'\xff'.repeat(1196)}\xfc\x00\x40\x04`)],
 })
 
 /** A black picture as scanners store it (CCITT group 4): 16 rows without a change, then the end mark */

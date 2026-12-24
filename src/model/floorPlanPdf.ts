@@ -16,8 +16,11 @@ import { UserError } from './userError'
  */
 
 const MAX_FILE_MB = 50
-/** Decoded pixels of a single picture inside a page. PDF.js leaves larger ones out, so the page can stay empty. */
-const MAX_PICTURE = 64_000_000
+/**
+ * Decoded pixels of a single picture inside a page: a sheet of 36 x 24 inches scanned at 400 dpi has 138 million.
+ * PDF.js leaves larger ones out, so the page can stay empty.
+ */
+const MAX_PICTURE = 160_000_000
 /** Sides of a page in points (1/72 inch): from a stamp to far beyond the largest sheets */
 const MIN_PAGE = 8
 const MAX_PAGE = 100_000
@@ -83,16 +86,25 @@ export async function openPdf(file: Blob): Promise<PdfDocument> {
   })
   // Often nobody is waiting for it
   failure.catch(() => {})
+  // PDF.js leaves a picture that is too large out without a word. Only a reading that stops at errors says so, and only
+  // in what its worker sends: the page opens all the same, cut short. Listening before PDF.js does, so nothing is missed.
+  let dropped = false
+  port.addEventListener('message', ({ data }) => {
+    if (String(data?.reason?.message).includes('Image exceeded maximum allowed size')) dropped = true
+  })
   const worker = PDFWorker.create({ port })
-  const task = getDocument({
+  /** `strict` stops at the first error in a page, where PDF.js otherwise draws the page without that part */
+  const read = (data: Uint8Array, strict = false) => getDocument({
     data, worker,
     BinaryDataFactory: OwnFiles,
     useWorkerFetch: false,
     disableWorkerRendering: true,
     maxImageSize: MAX_PICTURE,
+    stopAtErrors: strict,
     enableXfa: false,
     verbosity: VerbosityLevel.ERRORS,
   })
+  const task = read(data)
   let closed = false
   const close = () => {
     if (closed) return
@@ -129,14 +141,26 @@ export async function openPdf(file: Blob): Promise<PdfDocument> {
       return canvas
     }
 
+    /** Whether a picture of this page is left out for its size: the page is read once more, strictly (in the same worker, closed with it) */
+    const dropsPicture = async (number: number) => {
+      dropped = false
+      const strict = await limited(read(new Uint8Array(await file.arrayBuffer()), true).promise, OPEN_TIMEOUT, failure)
+      const page = await limited(strict.getPage(number), OPEN_TIMEOUT, failure)
+      await limited(page.getOperatorList(), RENDER_TIMEOUT, failure).finally(() => page.cleanup())
+      return dropped
+    }
+
     return {
       pages: pdf.numPages,
       close,
       thumbnail: async (number, signal) => (await render(number, ({ long }) => THUMBNAIL_SIDE / long, signal)).toDataURL('image/jpeg', 0.8),
       image: async (number, name) => {
+        const unusable = t('This PDF page is empty, or its picture is too large to open. Save the page as an image and use that instead.')
         try {
+          // Before drawing: a page with other marks on it would open without its picture. Any other error is one that the page opens with.
+          if (await dropsPicture(number).catch(() => false)) throw new UserError(unusable)
           const canvas = await render(number, ({ width, height }) => pageScale(width, height))
-          return await pageFile(canvas, name, t('This PDF page is empty, or its picture is too large to open. Save the page as an image and use that instead.'))
+          return await pageFile(canvas, name, unusable)
         } catch (error) {
           throw readable(error)
         }
