@@ -176,6 +176,46 @@ await p.keyboard.press('ControlOrMeta+z')
 await settle()
 ok((await room('kitchen')).thick === undefined && Math.abs((await item('tv')).z - 3.84) < 0.002, 'Undo puts the wall and the TV back')
 
+// --- The roof sits on the highest ceiling: it rises when a room's height is raised without moving the room ---
+const rp = await b.newPage({ viewport: { width: 1600, height: 900 }, locale: 'en-US' })
+rp.on('pageerror', (e) => errors.push(e.message))
+// Roof always shown (floor menu > Roof > Always)
+await rp.addInitScript(() => localStorage.setItem('homescape-roof-v2', 'on'))
+await rp.goto(BASE)
+await rp.waitForFunction(() => Boolean(window.__homescape?.getState), null, { timeout: 60_000 })
+await rp.evaluate((plan) => {
+  const h = window.__homescape
+  h.getState().layout.setLayout(plan)
+  h.setTheme('day')
+  h.setMode('view')
+}, plan)
+await rp.waitForSelector('body[data-ready="1"]', { state: 'attached', timeout: 60_000 })
+await rp.waitForTimeout(2500)
+// The roof is not clickable, so pick() passes through it: its meshes are read from the scene (the wide ones over the home
+// that take no ray), the highest point is the ridge
+const roofTop = () =>
+  rp.evaluate(async () => {
+    const { sceneRef } = await import('/src/scene/frame.ts')
+    let y = null
+    sceneRef.scene.traverse((o) => {
+      if (!o.isMesh || !Object.hasOwn(o, 'raycast')) return
+      for (let q = o; q; q = q.parent) if (!q.visible) return
+      o.geometry.computeBoundingBox()
+      const bb = o.geometry.boundingBox
+      if (bb.max.x - bb.min.x < 5 || bb.min.x < -1.5 || bb.max.x > 10.5 || bb.min.z < -1.5 || bb.max.z > 9.5) return
+      y = Math.max(y ?? -Infinity, +(o.getWorldPosition(o.position.clone()).y + bb.max.y).toFixed(2))
+    })
+    const alpha = Object.values((await window.__homescape.roof()).alpha)
+    return { y, shown: alpha.length > 0 && alpha.every((a) => a > 0.99) }
+  })
+const roof0 = await roofTop()
+await rp.evaluate(() => window.__homescape.getState().layout.updateRoom('great', { height: 3.4 }))
+await rp.waitForTimeout(1500)
+const roof1 = await roofTop()
+ok(roof0.shown && roof1.shown && roof0.y > 2.6 && Math.abs(roof1.y - roof0.y - 0.8) < 0.02, `Raising a room's ceiling by 80 cm raises the roof by as much (ridge at ${roof0.y} m, then ${roof1.y} m)`)
+await rp.screenshot({ path: 'shots/heights-roof.png' })
+await rp.close()
+
 ok(errors.length === 0, `No page errors (${errors.slice(0, 3).join(' / ')})`)
 await b.close()
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll height checks passed')
