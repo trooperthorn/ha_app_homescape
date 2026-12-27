@@ -116,8 +116,8 @@ tap_action:
 - Homescape switches to the room's home and floor, leaves the Dashboard view, moves the camera to the room and opens
   its card in the right panel. This happens when Homescape loads. If Home Assistant then sends another plan than the one
   this browser had, the room is opened in that plan, unless you have used Homescape in the meantime (selected something,
-  changed the floor or the home, or opened Edit). A plan saved later does not move the view. A value that matches no room
-  changes nothing.
+  changed the floor or the home, pressed Whole home, or opened the plan view, the Dashboard, Walk or Edit). A plan saved
+  later does not move the view. A value that matches no room changes nothing.
 - Opened directly (not inside Home Assistant), Homescape reads the value from its own address: `index.html?room=kitchen`
   or `index.html#room=kitchen`. Signing in through Home Assistant's login page keeps `?room=` but drops `#room=`.
 - UNVERIFIED: the link was tested on the development server and inside a test page of the same origin, not from a

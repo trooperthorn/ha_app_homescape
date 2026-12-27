@@ -181,6 +181,8 @@ const connect = async (q, what, value) => {
   await H(q, 'fakeLive')
   await q.waitForTimeout(2500)
 }
+const WHOLE_HOME = 'button[title="Whole home (F)"]'
+const DASHBOARD_TAB = 'button[role="tab"][aria-label="Dashboard"]'
 const moved = (a, c) => Math.hypot(a.target[0] - c.target[0], a.target[2] - c.target[2]) + Math.abs(a.distance - c.distance)
 const brief = (s) => JSON.stringify({ level: s.level, selection: s.selection, distance: s.distance?.toFixed(1) })
 /** Another device saves a plan later: whether the view stays as it is, with nothing selected */
@@ -245,16 +247,36 @@ const stays = async (q, what, value) => {
     floor: (q) => L(q, 'setLevel', 'upper'),
     room: (q) => L(q, 'select', { type: 'room', id: 'living' }).then(() => L(q, 'select', null)),
     edit: (q) => L(q, 'setMode', 'edit').then(() => L(q, 'setMode', 'view')),
+    'whole home': (q) => q.click(WHOLE_HOME),
+    'whole home, own plan': (q) => q.click(WHOLE_HOME),
+    dashboard: (q) => q.click(DASHBOARD_TAB),
+    'dashboard, own plan': (q) => q.click(DASHBOARD_TAB),
   }
   const got = []
   for (const [name, act] of Object.entries(acts)) {
-    const q = await fresh('?room=attic', name === 'edit' ? undefined : record(plan))
+    const own = name === 'edit' || name.endsWith('own plan')
+    const q = await fresh('?room=attic', own ? undefined : record(plan))
     await act(q)
-    await connect(q, name === 'edit' ? 'fakeRemote' : 'fakeShared', record(attic, 5))
-    got.push({ ...(await state(q)), arrived: await q.evaluate(() => JSON.stringify(window.__homescape.getState().layout.layout).includes('attic')) })
+    await connect(q, own ? 'fakeRemote' : 'fakeShared', record(attic, 5))
+    got.push({ name, ...(await state(q)), arrived: await q.evaluate(() => JSON.stringify(window.__homescape.getState().layout.layout).includes('attic')) })
     await q.context().close()
   }
-  ok(got.every((s) => s.arrived && s.selection === null), `Once the user changed the floor, selected something or edited, the link is not applied to the plan that arrives (${got.map(brief).join(', ')})`)
+  ok(got.every((s) => s.arrived && s.selection === null), `Once the user changed the floor, selected something, edited, framed the whole home or opened the Dashboard, the link is not applied to the plan that arrives (${got.map((s) => `${s.name}: ${brief(s)}`).join(', ')})`)
+  const dash = got.filter((s) => s.name.startsWith('dashboard'))
+  ok(dash.length === 2 && dash.every((s) => s.arrived && s.dashboard), `A Dashboard the user opened stays open when the plan arrives (${dash.map((s) => `${s.name}: ${s.dashboard}`).join(', ')})`)
+}
+{
+  // Home Assistant answers with the plan that is on the screen already
+  const same = record(plan)
+  const q = await fresh('?room=bedroom', same)
+  const room = await state(q)
+  await q.click(WHOLE_HOME)
+  await q.waitForTimeout(1500)
+  const before = await state(q)
+  await connect(q, 'fakeShared', same)
+  const after = await state(q)
+  ok(room.selection?.id === 'bed' && before.distance > room.distance + 0.5 && moved(before, after) < 0.1, `After "Whole home" the first answer does not pull the camera back to the room (${room.distance.toFixed(1)} -> ${before.distance.toFixed(1)} -> ${after.distance.toFixed(1)})`)
+  await q.context().close()
 }
 {
   const q = await fresh('?room=bedroom', record(plan))

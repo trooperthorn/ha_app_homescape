@@ -397,7 +397,7 @@ function adopt(r: Remote, backup: boolean, announce: boolean) {
   saveMeta({ base: r.updatedAt, sig: lastSig, dirty: false, planOwner: meta.owner })
   useSync.setState({ status: 'synced', at: r.updatedAt, conflict: null, blocked: null })
   if (announce) {
-    if (!useView.getState().fps) useView.getState().request({ kind: 'house' })
+    if (!useView.getState().fps) applyQuietly(() => useView.getState().request({ kind: 'house' }))
     useHa.setState({ notice: t('Home plan loaded from Home Assistant (the version saved on another device).') })
   }
 }

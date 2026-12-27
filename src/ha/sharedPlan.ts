@@ -71,7 +71,7 @@ function show(r: Remote) {
     s.showShared({ homes: list.map((h) => (h.id === active.id ? { id: h.id, name: h.name } : h)), homeId: active.id, layout, levelId })
     if (!kept) s.select(null)
   })
-  if (first && !useView.getState().fps) useView.getState().request({ kind: 'house' })
+  if (first && !useView.getState().fps) applyQuietly(() => useView.getState().request({ kind: 'house' }))
 }
 
 function leave() {

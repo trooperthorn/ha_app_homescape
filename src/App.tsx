@@ -118,7 +118,8 @@ function openLinkedRoom(value: string) {
 /**
  * Opens the linked room when the plan is first there, and again when Home Assistant has answered: the plan that stays may
  * replace the first one on the screen (a generated house, a shared plan this browser remembers). The first answer uses the
- * link up, so a plan saved later never moves the view; so does a selection, another floor or home, or Edit mode.
+ * link up, so a plan saved later never moves the view; so does a selection, another floor or home, Edit mode, or a view the
+ * user asked for (whole home, plan view, walk, Dashboard).
  */
 function useRoomLink() {
   const hasLayout = useLayout((s) => Boolean(s.layout))
@@ -126,14 +127,20 @@ function useRoomLink() {
   const sync = useSync((s) => s.status)
   const sharing = useShared((s) => s.value?.kind)
   const settled = sync === 'synced' || sync === 'blocked' || (sync === 'waiting' && (sharing === 'plan' ? shared : Boolean(sharing)))
-  useEffect(
-    () =>
-      useLayout.subscribe((s, p) => {
-        if (!p.layout || applyingPlan()) return
-        if (s.mode === 'edit' || s.selection !== p.selection || s.levelId !== p.levelId || s.homeId !== p.homeId) roomLink = null
-      }),
-    [],
-  )
+  useEffect(() => {
+    const offLayout = useLayout.subscribe((s, p) => {
+      if (!p.layout || applyingPlan()) return
+      if (s.mode === 'edit' || s.selection !== p.selection || s.levelId !== p.levelId || s.homeId !== p.homeId) roomLink = null
+    })
+    const offView = useView.subscribe((s, p) => {
+      if (applyingPlan()) return
+      if (s.nonce !== p.nonce || s.fps !== p.fps || s.dashboard !== p.dashboard) roomLink = null
+    })
+    return () => {
+      offLayout()
+      offView()
+    }
+  }, [])
   useEffect(() => {
     const value = roomLink
     if (!value || !hasLayout) return
