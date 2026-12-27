@@ -44,8 +44,8 @@ interface Window {
     sync: () => Promise<{ status: string; at: string | null; conflict: unknown; meta: { device: string; base: string | null; sig: string | null; editedAt: string | null }; remote: { updatedAt: string; device: string; homes: number } | null }>
     /** The plan in the fake live source's Home Assistant storage (a given value is stored as if another device wrote it) */
     fakeRemote: (value?: unknown) => Promise<unknown>
-    /** Settings of the fake live source: failing (reads and writes fail), user (Home Assistant user), admin, noSystemData (a version without storage for all users), noSubscribe (a version that does not report changes), delay (ms before an answer) */
-    fakeUser: (patch: { failing?: boolean; user?: string; admin?: boolean; noSystemData?: boolean; noSubscribe?: boolean; delay?: number }) => Promise<void>
+    /** Settings of the fake live source: failing (reads and writes fail), user (Home Assistant user), admin, noSystemData (a version without storage for all users), noSubscribe (a version that does not report changes), loseAnswers (a plan is stored but answered with an error), delay (ms before an answer) */
+    fakeUser: (patch: { failing?: boolean; user?: string; admin?: boolean; noSystemData?: boolean; noSubscribe?: boolean; loseAnswers?: boolean; delay?: number }) => Promise<void>
     /** The shared plan in the fake live source's storage for all users (ha/sharedPlan.ts), read or written like fakeRemote */
     fakeShared: (value?: unknown) => Promise<unknown>
     /** Plan backups in the fake live source */
