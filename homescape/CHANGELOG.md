@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026.12.27.1
+
+- **Share your homes with every Home Assistant user**: an administrator can turn on "Share these homes with every Home
+  Assistant user" in the home menu. Users without a plan of their own, for example the user of a wall tablet, then see
+  your house, view only: they can look around and control devices, but not change the plan. A user's own plan always
+  comes first. It is off by default. Everyone who can sign in to Home Assistant can then read the plan, with its room
+  names and entity ids. See
+  [docs/home-assistant.md](https://github.com/trooperthorn/ha_app_homescape/blob/main/docs/home-assistant.md).
+- When another user signs in to Home Assistant in the same browser, the plan the previous user left there is no longer
+  saved as theirs, until they edit it.
+- **Edits made during a slow save are kept**: an edit or an undo made while the edit before it was still being saved
+  could be replaced by the older version. A second edit during the very first save no longer asks which plan to keep.
+- An edit made just before the page closes or the connection changes is saved the next time Homescape opens.
+- A plan that arrives from another device during a save is compared before anything is written over it, and a copy of it
+  stays in Plan history.
+
 ## 2026.12.24.2
 
 - **Open Homescape on a room from a link**: a dashboard button that navigates to Homescape with a `room` value at the
