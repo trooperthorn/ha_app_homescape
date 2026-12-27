@@ -222,6 +222,12 @@ const stays = async (q, what, value) => {
   await connect(q, 'fakeRemote', record(plan))
   const [still, seen] = await stays(q, 'fakeRemote', record(attic, 60))
   ok(still, `A room added to the user's own plan after the start does not move the view (${seen})`)
+  // The connection comes back: the first answer of the new connection is not the first one since the app was opened
+  const before = await state(q)
+  await H(q, 'fakeLive')
+  await q.waitForTimeout(2500)
+  const after = await state(q)
+  ok(after.selection === null && after.level === before.level && moved(before, after) < 0.1, `A reconnect does not open the room either (${brief(after)})`)
   await q.context().close()
 }
 {
@@ -243,7 +249,10 @@ const stays = async (q, what, value) => {
 {
   // Somebody uses the app before Home Assistant has answered; a shared plan cannot be edited, so Edit is tried on the generated house
   const L = (q, fn, ...a) => q.evaluate(([f, args]) => window.__homescape.getState().layout[f](...args), [fn, a])
+  // The second home has the same floors, so switching to it changes the home only
+  const homes = (r) => ({ ...r, homes: [...r.homes, { id: 'home-2', name: 'Cabin', layout: r.homes[0].layout }] })
   const acts = {
+    home: (q) => L(q, 'switchHome', 'home-2'),
     floor: (q) => L(q, 'setLevel', 'upper'),
     room: (q) => L(q, 'select', { type: 'room', id: 'living' }).then(() => L(q, 'select', null)),
     edit: (q) => L(q, 'setMode', 'edit').then(() => L(q, 'setMode', 'view')),
@@ -255,13 +264,14 @@ const stays = async (q, what, value) => {
   const got = []
   for (const [name, act] of Object.entries(acts)) {
     const own = name === 'edit' || name.endsWith('own plan')
-    const q = await fresh('?room=attic', own ? undefined : record(plan))
+    const held = name === 'home' ? homes : (r) => r
+    const q = await fresh('?room=attic', own ? undefined : held(record(plan)))
     await act(q)
-    await connect(q, own ? 'fakeRemote' : 'fakeShared', record(attic, 5))
+    await connect(q, own ? 'fakeRemote' : 'fakeShared', held(record(attic, 5)))
     got.push({ name, ...(await state(q)), arrived: await q.evaluate(() => JSON.stringify(window.__homescape.getState().layout.layout).includes('attic')) })
     await q.context().close()
   }
-  ok(got.every((s) => s.arrived && s.selection === null), `Once the user changed the floor, selected something, edited, framed the whole home or opened the Dashboard, the link is not applied to the plan that arrives (${got.map((s) => `${s.name}: ${brief(s)}`).join(', ')})`)
+  ok(got.every((s) => s.arrived && s.selection === null), `Once the user changed the home or the floor, selected something, edited, framed the whole home or opened the Dashboard, the link is not applied to the plan that arrives (${got.map((s) => `${s.name}: ${brief(s)}`).join(', ')})`)
   const dash = got.filter((s) => s.name.startsWith('dashboard'))
   ok(dash.length === 2 && dash.every((s) => s.arrived && s.dashboard), `A Dashboard the user opened stays open when the plan arrives (${dash.map((s) => `${s.name}: ${s.dashboard}`).join(', ')})`)
 }
