@@ -371,8 +371,25 @@ ok(left === 0, 'The test deleted what it added')
   await p.waitForTimeout(1500)
   await p.evaluate(() => window.__homescape.street().then((s) => (s.auto = false)))
   const got = []
-  for (const k of ['car', 'walker', 'walker', 'dog', 'kids']) got.push(await force(k))
-  const runs = await sample(10000, 200)
+  for (const k of ['walker', 'walker', 'dog', 'kids']) got.push(await force(k))
+  // Read in the page on every frame, for at least 10 s and until the car has driven through and a child plays: a frame moves
+  // them by at most 0.1 s, so a slow machine sees the whole drive too. Ends after 90 s when that does not happen
+  const { car, runs } = await p.evaluate(async () => {
+    const s = await window.__homescape.street()
+    const car = s.force('car')
+    const runs = []
+    const start = performance.now()
+    let seen = false
+    let played = false
+    for (let ms = 0; ms < 90_000 && (ms < 10_000 || !seen || s.cars.length || !played); ms = performance.now() - start) {
+      await new Promise((done) => requestAnimationFrame(done))
+      runs.push(JSON.parse(JSON.stringify({ cars: s.cars, walkers: s.walkers, dogs: s.dogs, kids: s.kids })))
+      seen ||= s.cars.length > 0
+      played ||= s.kids.some((k) => k.act === 'bounce' || k.act === 'sit' || k.y > 1)
+    }
+    return { car, runs }
+  })
+  got.push(car)
   const cs = runs.flatMap((s) => s.cars)
   const ws = runs.flatMap((s) => s.walkers)
   const ks = runs.flatMap((s) => s.kids)
