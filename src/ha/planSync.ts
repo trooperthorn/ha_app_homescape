@@ -280,6 +280,23 @@ async function keepRemoteCopy(cur: Remote, next: SyncHome[]) {
   await data.set(HA_BACKUPS_KEY, { v: 1, items })
 }
 
+/**
+ * The write under way: its connection and the version it replaces. One at a time: two could arrive in the wrong order.
+ * `again`: something else happened meanwhile, compare again when it ends; `newer`: another device's plan arrived
+ */
+let pushing: { on: HaSource; over?: string; again: boolean; newer: boolean } | null = null
+/** The last write sent and not known to have arrived: its updatedAt and the signature of its plan */
+let sent: { at: string; sig: string } | null = null
+
+/** The write in `sent` is in Home Assistant. A plan that changed meanwhile is compared again a moment later, like an edit */
+function written({ at, sig }: { at: string; sig: string }) {
+  sent = null
+  // An edit recorded during the write is not in Home Assistant yet
+  saveMeta({ base: at, sig, dirty: Boolean(meta.dirty) && meta.editHash !== hashOf(sig), planOwner: meta.owner })
+  useSync.setState({ status: 'synced', at, blocked: null })
+  if (sigOf(localHomes()) !== sig) onLocalChange()
+}
+
 /** Writes this device's plan to Home Assistant; `cur` is what was just read there */
 async function push(homes: SyncHome[], sig: string, first: boolean, cur: Remote | null) {
   const at = src
@@ -294,17 +311,27 @@ async function push(homes: SyncHome[], sig: string, first: boolean, cur: Remote 
     useHa.setState({ notice: t('The home plan is too large to save to Home Assistant; it stays on this device.') })
     return
   }
+  const run = { on: at, over: cur?.updatedAt, again: false, newer: false }
+  pushing = run
+  const write = { at: value.updatedAt, sig }
   try {
     if (cur) await keepRemoteCopy(cur, homes)
+    // Not over a plan nobody has compared yet: the pull below decides
+    if (run.newer) return
+    sent = write
     await data.set(KEY, value)
+    if (at === src) written(write)
   } catch {
+    // It may have arrived all the same: `sent` stays, and the next read tells
     if (at === src) useSync.setState({ status: 'error' })
     return
+  } finally {
+    if (pushing === run) {
+      pushing = null
+      if (run.again && at === src) void pull()
+    }
   }
   if (at !== src) return
-  // An edit recorded during the write is not in Home Assistant yet
-  saveMeta({ base: value.updatedAt, sig, dirty: Boolean(meta.dirty) && meta.editHash !== hashOf(sig), planOwner: meta.owner })
-  useSync.setState({ status: 'synced', at: value.updatedAt, blocked: null })
   if (first) useHa.setState({ notice: t('Home plan saved to Home Assistant: devices signed in with the same user (like an iPad) see these homes.') })
 }
 
@@ -385,6 +412,18 @@ export const blockText = (why: BlockReason) =>
 /** Compares what Home Assistant holds with this device and decides which one stays */
 async function reconcile(stored: Stored) {
   if (!src?.userData || useSync.getState().conflict) return
+  const ours = stored.kind === 'plan' && sent?.at === stored.remote.updatedAt
+  if (pushing?.on === src) {
+    // The report of our own write comes before its answer, which follows
+    if (ours) return
+    pushing.again = true
+    if (stored.kind === 'none' || (stored.kind === 'plan' && stored.remote.updatedAt === pushing.over)) return
+    // Another device's plan: kept, the write may already be on its way over it
+    pushing.newer = true
+    if (stored.kind === 'plan') keepBackup(upgraded(stored.remote.homes, stored.remote.schema ?? FIRST_SCHEMA))
+    return
+  }
+  if (ours) return written(sent!)
   if (stored.kind === 'blocked') return block(stored.why)
   const homes = localHomes()
   if (!homes.length) {
@@ -394,6 +433,8 @@ async function reconcile(stored: Stored) {
     return useSync.setState({ status: 'off', blocked: null })
   }
   const sig = sigOf(homes)
+  // An edit of the last moments counts too when another device's change arrives (a drag is recorded after the drop)
+  if (editHint && !usePlacement.getState().moving) recordEdit(sig)
   const st = useLayout.getState()
   const ready = Boolean((st.own ?? st).layout)
   if (stored.kind === 'none') {
@@ -596,6 +637,7 @@ async function start(source: HaSource | null) {
       keepBackup(localHomes())
       const planOwner = meta.planOwner === undefined ? meta.owner : (meta.planOwner ?? owner)
       saveMeta({ owner, base: null, sig: null, dirty: false, planOwner })
+      sent = null
     } else if (owner && (!meta.owner || meta.planOwner === null)) saveMeta({ owner, planOwner: owner })
     const first = classify(await data.get(KEY))
     if (src !== source) return

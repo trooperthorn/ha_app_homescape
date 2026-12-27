@@ -141,6 +141,199 @@ await E.evaluate(() => {
 await E.waitForTimeout(4000)
 ok((await rooms(E)).includes('Third Room') && remoteRooms(await remote(E)).includes('Third Room'), 'An edit made while the one before is being written is kept and written, also when the page is hidden')
 
+// --- F: the same with a Home Assistant that reports changes: the report of the first write arrives before the second edit is recorded ---
+const F = await device()
+await live(F)
+await addRoom(F, 'First Room', 20)
+await F.waitForTimeout(1900)
+await H(F, 'fakeUser', { delay: 500 })
+await addRoom(F, 'Second Room', 24)
+await F.waitForTimeout(1900)
+await addRoom(F, 'Third Room', 28)
+await F.waitForTimeout(4000)
+ok((await rooms(F)).includes('Third Room') && remoteRooms(await remote(F)).includes('Third Room'), 'An edit made while the one before is being written is not replaced by the report of that write')
+
+// A change from another device arrives right after an edit here: the latest edit stays (the rule for two changed sides)
+await H(F, 'fakeUser', { delay: 0 })
+const seen = await remote(F)
+await addRoom(F, 'Fourth Room', 32)
+await put(F, { ...seen, updatedAt: new Date().toISOString(), device: 'device-other', homes: [{ ...seen.homes[0], name: 'Renamed' }] })
+await F.waitForTimeout(2500)
+ok((await rooms(F)).includes('Fourth Room') && remoteRooms(await remote(F)).includes('Fourth Room'), 'An edit not recorded yet counts when a change from another device arrives')
+
+// --- G to J: other changes while a write is under way, on devices with a slow Home Assistant that reports changes ---
+// The devices above are done: Chrome runs out of memory with all of them open
+for (const c of b.contexts()) await c.close()
+const act = (p, fn, ...a) => p.evaluate(([fn, a]) => window.__homescape.getState().layout[fn](...a), [fn, a])
+const slow = async (first) => {
+  const p = await device()
+  await live(p)
+  if (first) {
+    await addRoom(p, 'First Room', 20)
+    await p.waitForTimeout(1900)
+  }
+  await H(p, 'fakeUser', { delay: 1500 })
+  await addRoom(p, 'Second Room', 24)
+  // Read 1.2 s after the edit (on a device that synced before also the backups), then written: 1500 ms each
+  await p.waitForTimeout(first ? 4900 : 3400)
+  // Only the write under way stays slow
+  await H(p, 'fakeUser', { delay: 0 })
+  return p
+}
+const [undone, begun, dragged, busy] = await Promise.all([
+  (async () => {
+    const p = await slow(true)
+    await act(p, 'undo')
+    await p.waitForTimeout(4500)
+    return !(await rooms(p)).includes('Second Room') && !remoteRooms(await remote(p)).includes('Second Room')
+  })(),
+  (async () => {
+    const p = await slow(false)
+    await addRoom(p, 'Third Room', 28)
+    await p.waitForTimeout(4500)
+    return !(await p.isVisible('#sync-prompt')) && (await rooms(p)).includes('Third Room') && remoteRooms(await remote(p)).includes('Third Room')
+  })(),
+  (async () => {
+    const p = await slow(true)
+    const x = (q) => q.evaluate(() => window.__homescape.getState().layout.layout.levels[0].rooms[0].x)
+    const was = await x(p)
+    const id = await p.evaluate(() => window.__homescape.getState().layout.layout.levels[0].rooms[0].id)
+    await act(p, 'checkpoint')
+    await act(p, 'updateRoom', id, { x: was + 40 }, false)
+    await p.waitForTimeout(900)
+    await act(p, 'revertCheckpoint')
+    await p.waitForTimeout(4500)
+    return (await x(p)) === was && (await remote(p)).homes[0].layout.levels[0].rooms[0].x === was
+  })(),
+  (async () => {
+    const p = await slow(true)
+    await H(p, 'fakeUser', { delay: 50 })
+    return p.evaluate(async () => {
+      const h = window.__homescape
+      const seen = new Set()
+      const l = h.getState().layout
+      const id = l.layout.levels[0].rooms[0].id
+      for (let i = 0; i < 80; i++) {
+        l.updateRoom(id, { name: `Room ${i}` }, false)
+        seen.add((await h.fakeRemote()).updatedAt)
+        await new Promise((done) => setTimeout(done, 40))
+      }
+      await new Promise((done) => setTimeout(done, 2500))
+      return seen.size <= 3 && (await h.fakeRemote()).homes[0].layout.levels[0].rooms[0].name === 'Room 79'
+    })
+  })(),
+])
+for (const c of b.contexts()) await c.close()
+const [overlap, lost, latest, account, untouched] = await Promise.all([
+  (async () => {
+    const p = await device()
+    await live(p)
+    await addRoom(p, 'First Room', 20)
+    await p.waitForTimeout(1900)
+    // Timed inside the page: the backups are being saved (5.2 to 7.2 s after the edit) when the next edit is compared, without any wait
+    await p.evaluate(async () => {
+      const h = window.__homescape
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+      const add = (name, x) => h.getState().layout.addRoom({ name, x, z: 40, w: 2, d: 2, floor: 'wood', areaId: null })
+      await h.fakeUser({ delay: 2000 })
+      add('Second Room', 24)
+      await wait(4900)
+      add('Third Room', 28)
+      await wait(700)
+      await h.fakeUser({ delay: 0 })
+      await wait(5500)
+    })
+    return [await rooms(p), remoteRooms(await remote(p))].every((r) => r.includes('Second Room') && r.includes('Third Room'))
+  })(),
+  (async () => {
+    const p = await device()
+    await H(p, 'fakeUser', { noSubscribe: true })
+    await live(p)
+    await addRoom(p, 'First Room', 20)
+    await p.waitForTimeout(1900)
+    await H(p, 'fakeUser', { delay: 1500, loseAnswers: true })
+    await addRoom(p, 'Second Room', 24)
+    await p.waitForTimeout(6200)
+    await act(p, 'undo')
+    await p.waitForTimeout(2500)
+    const arrived = remoteRooms(await remote(p)).includes('Second Room')
+    await H(p, 'fakeUser', { delay: 0, loseAnswers: false })
+    await live(p)
+    await p.waitForTimeout(3000)
+    return arrived && !(await rooms(p)).includes('Second Room') && !remoteRooms(await remote(p)).includes('Second Room')
+  })(),
+  (async () => {
+    const p = await device()
+    await live(p)
+    await addRoom(p, 'First Room', 20)
+    await p.waitForTimeout(1900)
+    // Another device's newer edit arrives while the backups are being saved, before this device's plan is sent
+    await p.evaluate(async () => {
+      const h = window.__homescape
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+      await h.fakeUser({ delay: 2000 })
+      h.getState().layout.addRoom({ name: 'Second Room', x: 24, z: 40, w: 2, d: 2, floor: 'wood', areaId: null })
+      await wait(6000)
+      const other = structuredClone(await h.fakeRemote())
+      other.homes[0].layout.levels[0].rooms[0].name = 'Other Device Room'
+      await h.fakeUser({ delay: 0 })
+      await h.fakeRemote({ ...other, device: 'other', updatedAt: new Date().toISOString() })
+      await wait(4000)
+    })
+    const kept = await p.evaluate(() => localStorage.getItem('homescape-sync-backup') ?? '')
+    return [await rooms(p), remoteRooms(await remote(p))].every((r) => r.includes('Other Device Room')) && kept.includes('Second Room')
+  })(),
+  (async () => {
+    const p = await device()
+    await H(p, 'fakeUser', { noSubscribe: true })
+    await live(p)
+    await H(p, 'fakeUser', { loseAnswers: true })
+    await addRoom(p, 'First Room', 20)
+    await p.waitForTimeout(1900)
+    const first = await remote(p)
+    await H(p, 'fakeUser', { user: 'user-b', loseAnswers: false })
+    await put(p, null)
+    await live(p)
+    await p.waitForTimeout(300)
+    await addRoom(p, 'Room of B', 24)
+    await H(p, 'fakeUser', { failing: true })
+    await p.waitForTimeout(1900)
+    await H(p, 'fakeUser', { user: 'user-a', failing: false })
+    await put(p, first)
+    await live(p)
+    await p.waitForTimeout(500)
+    return remoteRooms(first).includes('First Room') && (await p.isVisible('#sync-prompt')) && !remoteRooms(await remote(p)).includes('Room of B')
+  })(),
+  (async () => {
+    const p = await device()
+    await live(p)
+    await addRoom(p, 'First Room', 20)
+    await p.waitForTimeout(1900)
+    // The same moment, but the other device runs a newer Homescape
+    return p.evaluate(async () => {
+      const h = window.__homescape
+      const wait = (ms) => new Promise((done) => setTimeout(done, ms))
+      await h.fakeUser({ delay: 2000 })
+      h.getState().layout.addRoom({ name: 'Second Room', x: 24, z: 40, w: 2, d: 2, floor: 'wood', areaId: null })
+      await wait(6000)
+      const other = structuredClone(await h.fakeRemote())
+      await h.fakeUser({ delay: 0 })
+      await h.fakeRemote({ ...other, device: 'other', schema: 999, updatedAt: new Date().toISOString() })
+      await wait(3000)
+      return (await h.fakeRemote()).schema === 999
+    })
+  })(),
+])
+ok(undone, 'Undo while the edit is being written: the room stays away, here and in HA')
+ok(begun, 'A second edit during the very first write: no question about our own write, both edits are written')
+ok(dragged, 'A drag that is taken back while a write is under way leaves no trace of the place in between')
+ok(overlap, 'A write never overtakes the one before it: the second edit stays, here and in HA')
+ok(lost, 'Undo during a write whose answer is lost: the room stays away after the connection is back')
+ok(latest, 'A newer edit of another device that arrives before the plan is sent stays, and the plan here is backed up')
+ok(account, 'The first user is back after another one edited here: it asks, also when an answer was lost')
+ok(untouched, 'A plan from a newer version that arrives before the plan is sent is not overwritten')
+ok(busy, 'Changes in a row are written after they stop, not once for every report of a write')
+
 ok(errors.length === 0, `No page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`)
 await b.close()
 console.log(failures ? `${failures} checks failed` : 'All checks passed')

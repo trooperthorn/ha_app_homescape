@@ -47,6 +47,8 @@ export const fakeUserData = {
   noSystemData: false,
   /** A Home Assistant version that does not report changes of the user's storage */
   noSubscribe: false,
+  /** The connection drops after a plan has arrived: it is stored, and the writer gets an error */
+  loseAnswers: false,
   /** Answers to reads and writes take this many ms (ha/sharedPlan.ts: writes that cross) */
   delay: 0,
 }
@@ -82,6 +84,7 @@ export async function fakeLive(areas: HaArea[] = [], hidden: string[] = []) {
         if (fakeUserData.failing) throw new Error('connection lost')
         if (fakeUserData.delay) await answer()
         fakeUserData.put(key, value)
+        if (fakeUserData.loseAnswers && key === 'homescape-plan') throw new Error('connection lost')
       },
       async owner() {
         return fakeUserData.user
