@@ -123,6 +123,10 @@ const guardedStorage = createJSONStorage<Partial<LayoutState>>(() => ({
   removeItem: (name) => localStorage.removeItem(name),
 }))
 
+/** The plan part of the store: what a shared plan on the screen replaces */
+export type OwnPlan = Pick<LayoutState, 'layout' | 'levelId' | 'unplaced' | 'backup' | 'homes' | 'homeId'>
+const planOf = (s: LayoutState): OwnPlan => ({ layout: s.layout, levelId: s.levelId, unplaced: s.unplaced, backup: s.backup, homes: s.homes, homeId: s.homeId })
+
 interface LayoutState {
   layout: Layout | null
   levelId: string | null
@@ -141,7 +145,16 @@ interface LayoutState {
   /** Homes (empty: a single home, "My home") and the id of the active home */
   homes: HomeEntry[]
   homeId: string | null
+  /**
+   * Set while homes shared by an administrator are on the screen (ha/sharedPlan.ts): this device's own plan, waiting. The
+   * home is then read-only (EDITS do nothing, no Edit mode) and this plan, not the shared one, is what gets saved.
+   */
+  own: OwnPlan | null
 
+  /** Puts shared homes on the screen, read-only; the plan of this device waits in `own` */
+  showShared: (plan: Pick<OwnPlan, 'layout' | 'levelId' | 'homes' | 'homeId'>) => void
+  /** Back to the plan of this device */
+  leaveShared: () => void
   setLayout: (layout: Layout, unplaced?: string[]) => void
   /** Clears the plan (rooms, items, doors) after backing it up. The HA connection and the theme stay. */
   clearAll: () => void
@@ -242,6 +255,9 @@ export function levelName(l: Level, base = buildingBase(useLayout.getState().lay
   return e === 0 ? t('Ground floor') : e < 0 ? (e === -1 ? t('Basement') : t('Basement {n}', { n: -e })) : t('Floor {n}', { n: floorNumber(e) })
 }
 
+/** A plan shared by an administrator is on the screen: it can be looked at and controlled, not changed */
+export const useReadOnly = () => useLayout((s) => s.own !== null)
+
 /** Empty plan: one level, no rooms. layout is not null, so the automatic plan is not built again. */
 export const emptyLayout = (): Layout => ({ version: 1, levels: [{ id: uid('lvl'), name: '', rooms: [], items: [] }] })
 
@@ -280,6 +296,21 @@ export function migrateLayout(layout: Layout, from: number): Layout {
   return lay
 }
 
+/** Actions that change a plan or the list of homes: they do nothing while a shared plan is shown */
+const EDITS = [
+  'setLayout', 'clearAll', 'restoreBackup', 'deleteMulti', 'updateDashboard', 'checkpoint', 'revertCheckpoint', 'undo', 'redo',
+  'addRoom', 'updateRoom', 'moveRoom', 'deleteRoom', 'mergeRooms', 'resizeEdge', 'addPart', 'updatePart', 'removePart', 'setWalls', 'setWallThick',
+  'addItem', 'updateItem', 'deleteItem', 'duplicateItem', 'addItems', 'bind', 'unbind', 'makeMain', 'groupItems', 'ungroupItem',
+  'addHome', 'renameHome', 'deleteHome', 'addLevel', 'renameLevel', 'setBearing', 'setApartment', 'deleteLevel',
+] as const satisfies (keyof LayoutState)[]
+function guardEdits(state: LayoutState, get: () => LayoutState): LayoutState {
+  const guarded = EDITS.map((name) => {
+    const run = state[name] as (...args: unknown[]) => unknown
+    return [name, (...args: unknown[]) => (get().own ? null : run(...args))]
+  })
+  return { ...state, ...Object.fromEntries(guarded) }
+}
+
 export const useLayout = create<LayoutState>()(
   persist(
     (set, get) => {
@@ -294,7 +325,7 @@ export const useLayout = create<LayoutState>()(
         })
       }
 
-      return {
+      return guardEdits({
         layout: null,
         levelId: null,
         mode: 'view',
@@ -308,7 +339,13 @@ export const useLayout = create<LayoutState>()(
         backup: null,
         homes: [],
         homeId: null,
+        own: null,
 
+        showShared: (plan) => set({ ...plan, own: get().own ?? planOf(get()), unplaced: [], backup: null, mode: 'view', tool: 'select', multi: null, past: [], future: [] }),
+        leaveShared: () => {
+          const { own } = get()
+          if (own) set({ ...own, own: null, selection: null, multi: null, past: [], future: [] })
+        },
         clearAll: () => {
           const { layout } = get()
           const hasContent = layout?.levels.some((l) => l.rooms.length || l.items.length)
@@ -334,7 +371,7 @@ export const useLayout = create<LayoutState>()(
             future: [],
           })
         },
-        setMode: (mode) => set({ mode, tool: 'select', multi: null }),
+        setMode: (mode) => set({ mode: get().own ? 'view' : mode, tool: 'select', multi: null }),
         // While drawing a part the selected room stays selected (the part is added to it); free drawing clears the selection.
         setTool: (tool) => set({ tool, selection: tool === 'room' ? null : get().selection }),
         select: (selection) => set({ selection, multi: null }),
@@ -622,7 +659,7 @@ export const useLayout = create<LayoutState>()(
           const active = levelId === id || !levels.some((l) => l.id === levelId) ? (levels.find((l) => (l.elevation ?? 0) === 0) ?? levels[0]).id : levelId
           set({ layout: { ...layout, levels }, levelId: active, selection: null, multi: null, past: [...past, layout].slice(-HISTORY), future: [] })
         },
-      }
+      }, get)
     },
     {
       name: STORE_KEY,
@@ -650,7 +687,7 @@ export const useLayout = create<LayoutState>()(
           /* storage unavailable */
         }
       },
-      partialize: (s) => ({ layout: s.layout, levelId: s.levelId, theme: s.theme, unplaced: s.unplaced, backup: s.backup, homes: s.homes, homeId: s.homeId }),
+      partialize: (s) => ({ ...(s.own ?? planOf(s)), theme: s.theme }),
     },
   ),
 )

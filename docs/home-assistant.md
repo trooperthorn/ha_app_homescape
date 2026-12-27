@@ -131,6 +131,7 @@ Homescape has no server and no account, and nothing leaves your network. To star
 | --- | --- | --- |
 | Your homes and plans | Home Assistant, in your user's frontend storage (`/config/.storage/frontend.user_data_<user id>`, key `homescape-plan`) | Your Home Assistant user |
 | Previous versions of the plan | The same place, key `homescape-plan-backups` (up to 3) | Your Home Assistant user |
+| A copy of your homes, only while an administrator [shares them](#sharing-your-home-with-every-user) | Home Assistant's frontend storage for all users (`/config/.storage/frontend.system_data`, key `homescape-shared-plan`) | Every user who can sign in |
 | A working copy and up to 5 replaced versions | This browser's local storage | This browser |
 | Floor plan pictures and their drafts | This browser's database (IndexedDB `homescape-floor-plans`) | Everyone who uses Homescape in this browser |
 | Settings of this device (sound, panel, language, connection) | This browser's local storage | This browser |
@@ -142,16 +143,42 @@ Homescape has no server and no account, and nothing leaves your network. To star
   does not touch your plan.
 - **Backups:** Home Assistant backups include your plan, because they include `/config/.storage`. They do not include floor
   plan drafts: [save a project file](floor-plan-import.md#saving-your-work) to keep one.
-- **Each Home Assistant user has their own plan.** Someone signing in with another user starts with their own. To share a
-  home, sign in with the same user on those devices, or use **Plan history > Download all homes** and open the file in
-  **Edit**.
+- **Each Home Assistant user has their own plan.** Someone signing in with another user starts with their own. To show
+  your home to everyone, [share it](#sharing-your-home-with-every-user). To edit it from several devices, sign in with the
+  same user on them. To give someone a copy of their own, use **Plan history > Download all homes** and open the file in
+  **Edit** as that user (not while you share your homes: without a plan of their own they have no Edit tab then).
 - **The demo connection and the sample home are not saved to Home Assistant.** Edits made there stay in that browser.
 - **Removing a Home Assistant user** removes that user's frontend storage, and with it their plan.
 
+### Sharing your home with every user
+
+For wall tablets and family members with their own Home Assistant users. An administrator who has a plan opens the home
+menu and turns on **Share these homes with every Home Assistant user**. It is off until then.
+
+- Every user **without a plan of their own** then sees these homes, view only: they can look around, switch homes and
+  floors, use the Dashboard and control devices, but there is no Edit tab and nothing in the plan can be changed. A user who
+  already drew a plan keeps seeing that one.
+- Your later changes show on those devices right away.
+- **Who can read it:** everyone who can sign in to this Home Assistant, whether or not they open Homescape: the whole plan
+  with its room names, the entities bound to it, and where cameras, locks and motion sensors are. View only is not an access
+  control: what a user may control is decided by Home Assistant, as before.
+- Turn it off in the same place. The copy is removed, and those devices go back to their own plan. Each device keeps its own
+  plan the whole time, and a shared plan is never saved as someone's own. A device that is offline keeps the last shared plan
+  in its browser until it connects again.
+- While you share, a user without a plan cannot start or import one. If someone wants their own: turn sharing off, let them
+  draw it or open a file in **Edit** until it is saved to Home Assistant, and turn sharing on again. They keep their own.
+- A browser where another user drew a plan shows the shared homes too: the plan that user left there is not taken over as
+  the new user's own.
+- Only one administrator shares at a time. Another administrator sees that in the home menu and can turn it off; turning it
+  on again shares their homes instead. Removing the user who shares does not remove the copy: turn sharing off first, or as
+  another administrator.
+- It needs a Home Assistant version whose frontend has storage for all users. With an older version nothing is shared.
+
 ### What Homescape does to Home Assistant
 
-It reads states, areas, devices and entities, reads and writes the two storage keys above (plus
-`homescape-plan-unreadable` if you choose to replace a plan it cannot read), and calls a service only when you press a
+It reads states, areas, devices and entities, reads and writes the storage keys above (plus
+`homescape-plan-unreadable` if you choose to replace a plan it cannot read; the shared copy is written only for the
+administrator who shares it), and calls a service only when you press a
 control. It does not change your configuration, entities, dashboards or automations.
 
 ### How your plan is protected

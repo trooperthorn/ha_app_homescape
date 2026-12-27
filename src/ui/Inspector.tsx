@@ -10,7 +10,7 @@ import { BEAM, BODY_COLORS, CATALOG, CONSOLE_LEN, consoleModel, GARAGE_DOOR, gar
 import { kindFor, modelName, variantFor } from '@/model/generate'
 import { doorSides, isOutdoor, isStreetSurface, rectsOf, openingMaxWidth, openingWallRun, ownsItem, ROOM_H, roomArea, roomAt, roomHeight, VAULT_RISE, WALL_IN, WALL_THICK, wallLengthAt, wallSnap, type Side } from '@/model/geometry'
 import { groupFamily, groupMates, heatingSummary } from '@/model/groups'
-import { activeHomeId, activeLevel, homesOf, useLayout } from '@/model/layoutStore'
+import { activeHomeId, activeLevel, homesOf, useLayout, useReadOnly } from '@/model/layoutStore'
 import { usePlacement } from '@/model/placement'
 import { maxWidth, PANEL_DEFAULT, usePanel } from './panelState'
 import { ceilingOver, checkItem, isWallMounted, MOUNTABLE, mountRange, overlapsRoom, SURFACE_Y, surfaceAt, wallTop } from '@/model/rules'
@@ -146,6 +146,7 @@ function ItemView({ item, room }: { item: Item; room?: Room }) {
   const title = itemName(item, entity)
   const groupSize = useGroupSize(item)
   const heating = useHeatingSummary(item)
+  const readOnly = useReadOnly()
 
   return (
     <div className={panel}>
@@ -164,7 +165,7 @@ function ItemView({ item, room }: { item: Item; room?: Room }) {
         {!entity && item.entityId && (
           <p className="flex gap-2 rounded-xl bg-warn-50 px-3 py-2.5 text-[13px] text-ink-2">
             <TriangleAlert size={16} className="shrink-0 text-warn" />
-            <span>{rich(t('{entity} was not found in this Home Assistant. You can bind another entity in edit mode.'), 'entity', <b className="font-mono text-[12px]">{item.entityId}</b>)}</span>
+            <span>{rich(readOnly ? t('{entity} was not found in this Home Assistant.') : t('{entity} was not found in this Home Assistant. You can bind another entity in edit mode.'), 'entity', <b className="font-mono text-[12px]">{item.entityId}</b>)}</span>
           </p>
         )}
         {(item.kind === 'aquarium' || item.kind === 'fishbowl') && <AquariumFeed item={item} />}
@@ -178,7 +179,7 @@ function ItemView({ item, room }: { item: Item; room?: Room }) {
           </p>
         )}
         {entity && <p className="font-mono text-[11px] text-ink-3">{entity.entity_id}</p>}
-        {!isBound(item) && (
+        {!isBound(item) && !readOnly && (
           <div className="grid gap-3">
             <p className="text-[13px] leading-relaxed text-ink-2">
               {t('No Home Assistant entity is bound to this item yet. You can bind any entity: a light, a plug, a temperature and humidity sensor, a lock...')}
@@ -842,6 +843,9 @@ function AquariumFeed({ item }: { item: Item }) {
     const id = setInterval(() => tick((n) => n + 1), 30000)
     return () => clearInterval(id)
   }, [])
+  // The time of feeding is kept in the plan: on a shared plan only a real feeder can be started
+  const readOnly = useReadOnly()
+  if (readOnly && !feeder) return null
   return (
     <div className="grid gap-2 rounded-xl bg-surface-2 p-3">
       <button
@@ -857,8 +861,8 @@ function AquariumFeed({ item }: { item: Item }) {
         {t('Feed')}
       </button>
       <p className="text-[11.5px] text-ink-3">
-        {item.fedAt ? t('Last fed: {time}', { time: relativeTime(item.fedAt) }) : t('Not fed yet.')}
-        {feeder ? ` · ${t('Feeder: {name}', { name: friendlyName(feeder) })}` : ` · ${t('Bind an automatic feeder (button, script or plug) and it runs too.')}`}
+        {!readOnly && (item.fedAt ? t('Last fed: {time}', { time: relativeTime(item.fedAt) }) : t('Not fed yet.'))}
+        {readOnly && feeder ? t('Feeder: {name}', { name: friendlyName(feeder) }) : feeder ? ` · ${t('Feeder: {name}', { name: friendlyName(feeder) })}` : ` · ${t('Bind an automatic feeder (button, script or plug) and it runs too.')}`}
       </p>
     </div>
   )
@@ -1868,6 +1872,7 @@ function BearingPicker() {
 }
 
 function Overview({ stats }: { stats: Record<string, RoomStats> }) {
+  const readOnly = useReadOnly()
   const level = useLayout((s) => activeLevel(s))
   const entities = useHa((s) => s.entities)
   const source = useHa((s) => s.source)
@@ -1897,7 +1902,7 @@ function Overview({ stats }: { stats: Record<string, RoomStats> }) {
   return (
     <div className={panel}>
       <Header
-        eyebrow={source?.kind === 'live' ? t('Live') : t('Demo')}
+        eyebrow={`${source?.kind === 'live' ? t('Live') : t('Demo')}${readOnly ? ` · ${t('View only')}` : ''}`}
         title={home}
         extra={
           <button type="button" id="overview-toggle" onClick={toggleSmall} className="grid size-8 shrink-0 place-items-center rounded-lg border border-line text-ink-2 hover:bg-surface-2" title={small ? t('Show rooms') : t('Collapse')} aria-expanded={!small}>
@@ -1906,7 +1911,7 @@ function Overview({ stats }: { stats: Record<string, RoomStats> }) {
         }
       />
       {!small && <div className={`${body} gap-3`}>
-        {mismatch && (
+        {mismatch && !readOnly && (
           <div className="grid gap-2 rounded-xl bg-warn-50 p-3 text-[13px] text-ink-2">
             <p className="flex gap-2">
               <TriangleAlert size={16} className="shrink-0 text-warn" />
@@ -1917,7 +1922,7 @@ function Overview({ stats }: { stats: Record<string, RoomStats> }) {
             </button>
           </div>
         )}
-        {(level?.rooms.length ?? 0) === 0 && (
+        {(level?.rooms.length ?? 0) === 0 && !readOnly && (
           <div className="grid gap-2 rounded-xl bg-surface-2 p-3">
             <p className="text-[13px] text-ink-2">{t('The plan is empty. Switch to edit mode, draw the rooms and place the devices.')}</p>
             <button type="button" onClick={() => useLayout.getState().setMode('edit')} className="flex items-center justify-center gap-2 rounded-lg bg-brand py-2 text-[12.5px] font-semibold text-white hover:bg-brand-600">
@@ -1947,10 +1952,10 @@ function Overview({ stats }: { stats: Record<string, RoomStats> }) {
             </button>
           )
         })}
-        {(level?.rooms.length ?? 0) > 0 && <BearingPicker />}
-        <p className="text-[12px] leading-relaxed text-ink-3">
+        {(level?.rooms.length ?? 0) > 0 && !readOnly && <BearingPicker />}
+        {!readOnly && <p className="text-[12px] leading-relaxed text-ink-3">
           {t('Hover over an item: its button turns it on or off, a click shows the details. Click the door of a cabinet or drawer to open it, click again to close it. Dashboard at the top for all controls, Edit to shape the home.')}
-        </p>
+        </p>}
       </div>}
     </div>
   )

@@ -163,6 +163,28 @@ function sourceFromConnection(conn: Connection, label: string, owned: boolean): 
         }
       },
     },
+    systemData: {
+      async set(key, value) {
+        await conn.sendMessagePromise({ type: 'frontend/set_system_data', key, value })
+      },
+      async subscribe(key, cb) {
+        try {
+          const off = await conn.subscribeMessage<{ value?: unknown } | null>((m) => cb(m?.value ?? null), { type: 'frontend/subscribe_system_data', key })
+          return () => void off().catch(() => {})
+        } catch (err) {
+          if ((err as { code?: unknown } | null)?.code === 'unknown_command') return null
+          throw err
+        }
+      },
+      async admin() {
+        try {
+          const user = await conn.sendMessagePromise<{ is_admin?: boolean } | null>({ type: 'auth/current_user' })
+          return user?.is_admin === true
+        } catch {
+          return false
+        }
+      },
+    },
     close() {
       if (owned) conn.close()
     },

@@ -1,8 +1,9 @@
 import { Download, History, RotateCw, TriangleAlert } from 'lucide-react'
 import { Component, useEffect, type ErrorInfo, type ReactNode } from 'react'
 import { exportHomes } from '@/ha/planSync'
+import { remember } from '@/ha/sharedPlan'
 import { t } from '@/i18n'
-import { useLayout } from '@/model/layoutStore'
+import { useLayout, useReadOnly } from '@/model/layoutStore'
 import PlanHistory from './PlanHistory'
 import { usePlanHistory } from './planHistoryState'
 
@@ -39,6 +40,13 @@ export default function Recovery({ children }: { children: ReactNode }) {
 function Screen({ retry, error }: { retry: () => void; error: Error }) {
   // The browser cannot draw 3D at all (no WebGL, a blocked graphics driver): the plan is not to blame (GitHub issue #27)
   const webgl = /webgl/i.test(error.message)
+  // A plan shared by an administrator is not this user's to restore or download (ha/sharedPlan.ts)
+  const readOnly = useReadOnly()
+  const reload = () => {
+    // The shared plan may have been repaired since: read it again instead of the remembered one
+    if (readOnly) remember(null)
+    location.reload()
+  }
   useEffect(
     () =>
       useLayout.subscribe((s, prev) => {
@@ -60,7 +68,9 @@ function Screen({ retry, error }: { retry: () => void; error: Error }) {
             <p className="mt-1 text-[13px] leading-snug text-ink-2">
               {webgl
                 ? t('This browser could not start the 3D view (WebGL). Turn on hardware acceleration, update the browser or the Home Assistant app, or open Homescape in another browser.')
-                : t('Homescape could not show this home. Your plan is still saved in this browser: reload the page, or restore an earlier copy from the plan history.')}
+                : readOnly
+                  ? t('Homescape could not show the homes an administrator shares with you. Reload the page; if it happens again, ask an administrator to repair the plan or to turn sharing off.')
+                  : t('Homescape could not show this home. Your plan is still saved in this browser: reload the page, or restore an earlier copy from the plan history.')}
             </p>
           </div>
         </div>
@@ -69,10 +79,11 @@ function Screen({ retry, error }: { retry: () => void; error: Error }) {
           {error.message}
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
-          <button type="button" id="recovery-reload" onClick={() => location.reload()} className={`${btn} bg-brand text-white hover:bg-brand-600`}>
+          <button type="button" id="recovery-reload" onClick={reload} className={`${btn} bg-brand text-white hover:bg-brand-600`}>
             <RotateCw size={15} />
             {t('Reload')}
           </button>
+          {!readOnly && <>
           <button type="button" id="recovery-history" onClick={() => usePlanHistory.setState({ open: true })} className={`${btn} text-brand hover:bg-brand-50`}>
             <History size={15} />
             {t('Plan history')}
@@ -81,6 +92,7 @@ function Screen({ retry, error }: { retry: () => void; error: Error }) {
             <Download size={15} />
             {t('Download all homes')}
           </button>
+          </>}
         </div>
       </div>
       {/* A damaged copy must not take the recovery screen down with it */}

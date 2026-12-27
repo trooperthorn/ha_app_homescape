@@ -2,6 +2,7 @@ import { ArrowDown, Combine, Group, Trash2 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { openDemoHome } from '@/demo/demoHomes'
 import { startPlanSync, withoutEdit } from '@/ha/planSync'
+import { startSharedPlan } from '@/ha/sharedPlan'
 import { useHa } from '@/ha/store'
 import { t, tn } from '@/i18n'
 import { groupFamily, HEATING, heatingSummary } from '@/model/groups'
@@ -10,7 +11,7 @@ import { rotateRoom } from '@/ui/rotateRoom'
 import type { Item } from '@/model/types'
 import { AlarmBanner } from '@/ui/AlarmBanner'
 import { generateLayout } from '@/model/generate'
-import { activeHomeId, activeLevel, homesOf, useLayout } from '@/model/layoutStore'
+import { activeHomeId, activeLevel, homesOf, useLayout, useReadOnly } from '@/model/layoutStore'
 import { useLocalDevices } from '@/model/localDevices'
 import { floorPlanDebug, floorPlanWorkspaceActive, useFloorPlanActive } from '@/model/floorPlanActive'
 import { isApartment } from '@/model/apartment'
@@ -88,6 +89,8 @@ function useAutoLayout() {
 
 // Read when the app loads: signing in rewrites the address afterwards (ha/liveSource.ts > connectLive)
 let roomLink = bootRoomLink()
+/** The same link for homes shared by an administrator: they come after the plan of this device (ha/sharedPlan.ts) */
+let sharedRoomLink = roomLink
 
 /**
  * Room deep link (model/roomLink.ts): once, when the plan is first there, shows the room the app was opened for: its home
@@ -95,11 +98,13 @@ let roomLink = bootRoomLink()
  */
 function useRoomLink() {
   const hasLayout = useLayout((s) => Boolean(s.layout))
+  const shared = useReadOnly()
   useEffect(() => {
-    const value = roomLink
+    const value = shared ? sharedRoomLink : roomLink
     const s = useLayout.getState()
     if (!value || !s.layout) return
     roomLink = null
+    if (shared) sharedRoomLink = null
     let hit = findLinkedRoom(s.layout, value)
     // The plans of the other homes (the active home's entry has none)
     const home = hit ? undefined : homesOf(s).find((h) => h.id !== activeHomeId(s) && h.layout && findLinkedRoom(h.layout, value))
@@ -114,7 +119,7 @@ function useRoomLink() {
     s.select({ type: 'room', id: hit.roomId })
     v.request({ kind: 'room', id: hit.roomId })
     usePanel.getState().setOpen(true)
-  }, [hasLayout])
+  }, [hasLayout, shared])
 }
 
 const isField = (el: EventTarget | null) => {
@@ -518,6 +523,8 @@ export default function App() {
 
   // The home plan is kept in the live Home Assistant and synced between devices (ha/planSync.ts)
   useEffect(() => startPlanSync(), [])
+  // Homes an administrator shares with users who have no plan of their own (ha/sharedPlan.ts)
+  useEffect(() => startSharedPlan(), [])
 
   // The right panel's width and open state live in CSS variables (the tool column, middle bands and bottom card follow them)
   useEffect(() => {
@@ -593,6 +600,7 @@ export default function App() {
       fakeUser: (patch) => import('@/dev/fakeLive').then((m) => void Object.assign(m.fakeUserData, patch)),
       fakeBackups: () => import('@/dev/fakeLive').then((m) => m.fakeUserData.get('homescape-plan-backups')),
       fakeRemote: (value) => import('@/dev/fakeLive').then((m) => (value === undefined ? m.fakeUserData.get('homescape-plan') : (m.fakeUserData.put('homescape-plan', value), m.fakeUserData.get('homescape-plan')))),
+      fakeShared: (value) => import('@/dev/fakeLive').then((m) => (value === undefined ? m.fakeSystemData.get('homescape-shared-plan') : (m.fakeSystemData.put('homescape-shared-plan', value), m.fakeSystemData.get('homescape-shared-plan')))),
       demo: () => useHa.getState().connectDemo(),
       pick: (x, y, z, dx, dy, dz) => import('@/dev/sceneProbe').then((m) => m.pick(x, y, z, dx, dy, dz)),
       itemObject: (id) => import('@/dev/sceneProbe').then((m) => m.itemObject(id)),

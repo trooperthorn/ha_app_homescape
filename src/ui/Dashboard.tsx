@@ -39,7 +39,7 @@ import { t, tc, tn } from '@/i18n'
 import { bindingsOf, itemLightIds } from '@/model/bindings'
 import { arrange, isHidden, isLeftOut, isPinned, isRowHidden, place, roomKey, rowOrder, step, stepPin, stepRow, toggleHidden, toggleLeftOut, togglePin, toggleRow } from '@/model/dashboardLayout'
 import { inRoom, isOutdoor, isStreetSurface, ownsItem } from '@/model/geometry'
-import { activeHomeId, homesOf, levelName, useLayout } from '@/model/layoutStore'
+import { activeHomeId, homesOf, levelName, useLayout, useReadOnly } from '@/model/layoutStore'
 import type { DashboardLayout, Item, Level, Room } from '@/model/types'
 import { useView } from '@/scene/camera'
 import { AlarmControl, alarmTone } from './AlarmControl'
@@ -525,7 +525,9 @@ export default function Dashboard({ leaving = false }: { leaving?: boolean }) {
   const registry = useHa((s) => s.registry)
   const [others, setOthers] = useState(false)
   const dash = useLayout((s) => s.layout?.dashboard)
-  const [editing, setEditing] = useState(false)
+  const [customizing, setEditing] = useState(false)
+  const readOnly = useReadOnly()
+  const editing = customizing && !readOnly
   const [resetAsk, setResetAsk] = useState(false)
   const [drag, setDrag] = useState<DashEditState['drag']>(null)
   const ctx = useMemo<DashEditState>(() => ({ editing, dash, drag, setDrag }), [editing, dash, drag])
@@ -822,7 +824,7 @@ export default function Dashboard({ leaving = false }: { leaving?: boolean }) {
                 {resetAsk ? t('Click again to reset') : t('Reset layout')}
               </button>
             )}
-            <button
+            {!readOnly && <button
               type="button"
               id="dash-customize"
               aria-pressed={editing}
@@ -835,7 +837,7 @@ export default function Dashboard({ leaving = false }: { leaving?: boolean }) {
             >
               {editing ? <Check size={15} /> : <SlidersHorizontal size={15} />}
               {editing ? t('Done') : t('Customize')}
-            </button>
+            </button>}
             {lightsOn.length > 0 && !editing && (
               <button type="button" id="dash-lights-off" onClick={() => turnOffAll(lightsOn)} className="flex h-10 items-center gap-2 rounded-xl bg-sun-50 px-3 text-[13px] font-semibold text-ink ring-1 ring-sun/40">
                 <Power size={15} />
@@ -872,7 +874,7 @@ export default function Dashboard({ leaving = false }: { leaving?: boolean }) {
                 <div key={l.id} className="grid grid-cols-1 gap-3">
                   {levels.length > 1 && <p className="font-mono text-[11px] font-medium uppercase tracking-wider text-ink-3">{levelName(l)}</p>}
                   {l.rooms.length === 0 ? (
-                    <p className={`${cardCls} text-[13px] text-ink-3`}>{t('No rooms on this floor. Draw rooms in edit mode.')}</p>
+                    <p className={`${cardCls} text-[13px] text-ink-3`}>{readOnly ? t('No rooms on this floor.') : t('No rooms on this floor. Draw rooms in edit mode.')}</p>
                   ) : (
                     <LevelRooms level={l} entities={entities} byArea={byArea} onOpen={(it) => open(it, l)} />
                   )}
@@ -886,9 +888,11 @@ export default function Dashboard({ leaving = false }: { leaving?: boolean }) {
                   {sideAt.get(k)!.node}
                 </CardFrame>
               ))}
-              <p className="px-1 text-[11.5px] leading-relaxed text-ink-3">
-                {t('Click a device name to select it in the 3D view. Switch to the Edit tab to place devices in the plan.')}
-              </p>
+              {!readOnly && (
+                <p className="px-1 text-[11.5px] leading-relaxed text-ink-3">
+                  {t('Click a device name to select it in the 3D view. Switch to the Edit tab to place devices in the plan.')}
+                </p>
+              )}
             </div>
           </div>
         </div>

@@ -4,9 +4,10 @@ import { AMERICAN_NAME, americanLayout } from '@/demo/american'
 import { findAmericanHome, openAmericanHome } from '@/demo/demoHomes'
 import { homeDir, homeLayout, switchHomeAnimated } from './homeSwitch'
 import { blockText, useSync } from '@/ha/planSync'
+import { setSharing, useShared } from '@/ha/sharedPlan'
 import { usePlanHistory } from './planHistoryState'
 import { useHa } from '@/ha/store'
-import { activeHomeId, activeLevel, homesOf, levelName, useLayout } from '@/model/layoutStore'
+import { activeHomeId, activeLevel, homesOf, levelName, useLayout, useReadOnly } from '@/model/layoutStore'
 import { type RoofMode, type RoofStyle, useView } from '@/scene/camera'
 import { floorNumber, t, tn } from '@/i18n'
 import { buildingBase, isApartment } from '@/model/apartment'
@@ -94,6 +95,7 @@ export function HomeSwitcher() {
   // Homes synced through Home Assistant (ha/planSync.ts)
   const sync = useSync((s) => s.status)
   const blocked = useSync((s) => s.blocked)
+  const readOnly = useReadOnly()
 
   return (
     <div ref={ref} className="relative">
@@ -131,10 +133,12 @@ export function HomeSwitcher() {
                   {h.id === homeId ? <Check size={15} className="shrink-0" /> : <House size={15} className="shrink-0 text-ink-3" />}
                   <span className="truncate">{h.name}</span>
                 </button>
-                <button type="button" className={iconBtn} title={t('Rename')} onClick={() => setEditing(h.id)}>
-                  <Pencil size={13} />
-                </button>
-                {homes.length > 1 && (
+                {!readOnly && (
+                  <button type="button" className={iconBtn} title={t('Rename')} onClick={() => setEditing(h.id)}>
+                    <Pencil size={13} />
+                  </button>
+                )}
+                {!readOnly && homes.length > 1 && (
                   <button
                     type="button"
                     className={confirm === h.id ? confirmBtn : iconBtn}
@@ -153,7 +157,7 @@ export function HomeSwitcher() {
             ),
           )}
           <div className="my-1 h-px bg-line" />
-          {adding ? (
+          {readOnly ? null : adding ? (
             <div className="flex items-center gap-1 px-1">
               <NameInput
                 initial={t('Home {number}', { number: homes.length + 1 })}
@@ -173,34 +177,61 @@ export function HomeSwitcher() {
               {t('Add a new home')}
             </button>
           )}
-          <ExampleHomes
-            resetAsk={resetAsk}
-            setResetAsk={setResetAsk}
-            close={() => {
-              setOpen(false)
-              setResetAsk(false)
-            }}
-          />
+          {!readOnly && (
+            <ExampleHomes
+              resetAsk={resetAsk}
+              setResetAsk={setResetAsk}
+              close={() => {
+                setOpen(false)
+                setResetAsk(false)
+              }}
+            />
+          )}
           <p className="px-2 pt-1 text-[11px] leading-relaxed text-ink-3">
             {t('Each home has its own plan and floors; all of them use the same Home Assistant connection.')}
             {sync === 'synced' && ` ${t('Homes are stored in Home Assistant: every device signed in with the same user (iPad, phone) sees these homes.')}`}
-            {sync === 'waiting' && ` ${t('No home plan is stored in Home Assistant yet: it is saved there when you make a change on this device.')}`}
+            {readOnly && ` ${t('An administrator shares these homes with you: you can look around and control devices, but not change the plan.')}`}
+            {sync === 'waiting' && !readOnly && !(homes.length === 1 && findAmericanHome()) && ` ${t('No home plan is stored in Home Assistant yet: it is saved there when you make a change on this device.')}`}
             {blocked && ` ${blockText(blocked)}`}
           </p>
-          <button
-            type="button"
-            id="plan-history-open"
-            onClick={() => {
-              setOpen(false)
-              usePlanHistory.setState({ open: true })
-            }}
-            className="mx-1 mt-1 flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12px] font-semibold text-brand hover:bg-surface-2"
-          >
-            <History size={14} />
-            {t('Plan history')}
-          </button>
+          {!readOnly && (
+            <button
+              type="button"
+              id="plan-history-open"
+              onClick={() => {
+                setOpen(false)
+                usePlanHistory.setState({ open: true })
+              }}
+              className="mx-1 mt-1 flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[12px] font-semibold text-brand hover:bg-surface-2"
+            >
+              <History size={14} />
+              {t('Plan history')}
+            </button>
+          )}
+          <SharePlan />
         </div>
       )}
+    </div>
+  )
+}
+
+/** Administrators only: shares this user's homes with every user of this Home Assistant, view only (ha/sharedPlan.ts) */
+function SharePlan() {
+  const { value, admin, mine } = useShared()
+  const synced = useSync((s) => s.status === 'synced')
+  const on = Boolean(value && value.kind !== 'none')
+  if (!admin || !value || (!synced && !on)) return null
+  return (
+    <div className="mt-1 border-t border-line px-2 pt-1">
+      <label className="flex min-h-9 items-center gap-2 text-[12.5px] text-ink-2">
+        <input type="checkbox" id="plan-share" checked={on} onChange={(e) => void setSharing(e.target.checked)} />
+        {t('Share these homes with every Home Assistant user')}
+      </label>
+      <p className="text-[11px] leading-relaxed text-ink-3">
+        {t('Users without a plan of their own see these homes, view only. Everyone who can sign in to Home Assistant can then read the whole plan: room names, devices, and where cameras and sensors are.')}
+        {value.kind === 'plan' && !mine && ` ${t('Right now another administrator shares their homes.')}`}
+        {value.kind === 'blocked' && ` ${t('This version of Homescape cannot read the shared plan.')}`}
+      </p>
     </div>
   )
 }
@@ -265,6 +296,7 @@ export function FloorSwitcher() {
   const levels = useLayout((s) => s.layout?.levels)
   const active = useLayout((s) => activeLevel(s))
   const mode = useLayout((s) => s.mode)
+  const readOnly = useReadOnly()
   const lower = useView((s) => s.lowerFloors)
   const roof = useView((s) => s.roof)
   const homeId = useLayout((s) => activeHomeId(s))
@@ -351,6 +383,7 @@ export function FloorSwitcher() {
             ),
           )}
           <div className="my-1 h-px bg-line" />
+          {!readOnly && <>
           <button type="button" id="floor-add-up" className={row(false)} onClick={() => add(false)}>
             <Plus size={15} className="text-brand" />
             {t('Add a floor above')}
@@ -363,6 +396,7 @@ export function FloorSwitcher() {
             <input type="checkbox" checked={copy} onChange={(e) => setCopy(e.target.checked)} />
             {t("Copy this floor's rooms to the new floor")}
           </label>
+          </>}
           <label className="flex min-h-9 items-center gap-2 px-2.5 text-[12.5px] text-ink-2">
             <input type="checkbox" checked={lower} onChange={(e) => useView.getState().setLowerFloors(e.target.checked)} />
             {t('Show lower floors below')}
