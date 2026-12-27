@@ -345,6 +345,9 @@ export function applyQuietly(fn: () => void) {
   }
 }
 
+/** A plan is being put on the screen right now: what changes is not something the user did */
+export const applyingPlan = () => applying
+
 /** Puts homes on this device (active home and open floor stay per device, the sample home is kept) */
 function applyHomes(homes: SyncHome[], preferred: string | undefined) {
   // A plan of the user's own ends the view of a shared one (ha/sharedPlan.ts) and is then the one on the screen
@@ -394,7 +397,7 @@ function adopt(r: Remote, backup: boolean, announce: boolean) {
   saveMeta({ base: r.updatedAt, sig: lastSig, dirty: false, planOwner: meta.owner })
   useSync.setState({ status: 'synced', at: r.updatedAt, conflict: null, blocked: null })
   if (announce) {
-    if (!useView.getState().fps) useView.getState().request({ kind: 'house' })
+    if (!useView.getState().fps) applyQuietly(() => useView.getState().request({ kind: 'house' }))
     useHa.setState({ notice: t('Home plan loaded from Home Assistant (the version saved on another device).') })
   }
 }
