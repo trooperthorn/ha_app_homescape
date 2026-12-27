@@ -1,8 +1,8 @@
 import { ArrowDown, Combine, Group, Trash2 } from 'lucide-react'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { openDemoHome } from '@/demo/demoHomes'
-import { startPlanSync, withoutEdit } from '@/ha/planSync'
-import { startSharedPlan } from '@/ha/sharedPlan'
+import { applyingPlan, startPlanSync, useSync, withoutEdit } from '@/ha/planSync'
+import { startSharedPlan, useShared } from '@/ha/sharedPlan'
 import { useHa } from '@/ha/store'
 import { t, tn } from '@/i18n'
 import { groupFamily, HEATING, heatingSummary } from '@/model/groups'
@@ -89,37 +89,58 @@ function useAutoLayout() {
 
 // Read when the app loads: signing in rewrites the address afterwards (ha/liveSource.ts > connectLive)
 let roomLink = bootRoomLink()
-/** The same link for homes shared by an administrator: they come after the plan of this device (ha/sharedPlan.ts) */
-let sharedRoomLink = roomLink
 
 /**
- * Room deep link (model/roomLink.ts): once, when the plan is first there, shows the room the app was opened for: its home
- * and floor, the camera on the room and its card in the right panel. A value that matches no room changes nothing.
+ * Room deep link (model/roomLink.ts): shows the room the app was opened for: its home and floor, the camera on the room and
+ * its card in the right panel. A value that matches no room changes nothing.
+ */
+function openLinkedRoom(value: string) {
+  const s = useLayout.getState()
+  if (!s.layout) return
+  let hit = findLinkedRoom(s.layout, value)
+  // The plans of the other homes (the active home's entry has none)
+  const home = hit ? undefined : homesOf(s).find((h) => h.id !== activeHomeId(s) && h.layout && findLinkedRoom(h.layout, value))
+  if (home?.layout) {
+    hit = findLinkedRoom(home.layout, value)
+    s.switchHome(home.id)
+  }
+  if (!hit) return console.warn('Homescape: no room matches the room link')
+  const v = useView.getState()
+  // Open already: the camera and the panel stay as the user left them
+  if (s.selection?.type === 'room' && s.selection.id === hit.roomId && v.focus.kind === 'room' && v.focus.id === hit.roomId) return
+  if (v.dashboard) v.setDashboard(false)
+  if (useLayout.getState().levelId !== hit.levelId) s.setLevel(hit.levelId)
+  s.select({ type: 'room', id: hit.roomId })
+  v.request({ kind: 'room', id: hit.roomId })
+  usePanel.getState().setOpen(true)
+}
+
+/**
+ * Opens the linked room when the plan is first there, and again when Home Assistant has answered: the plan that stays may
+ * replace the first one on the screen (a generated house, a shared plan this browser remembers). The first answer uses the
+ * link up, so a plan saved later never moves the view; so does a selection, another floor or home, or Edit mode.
  */
 function useRoomLink() {
   const hasLayout = useLayout((s) => Boolean(s.layout))
   const shared = useReadOnly()
+  const sync = useSync((s) => s.status)
+  const sharing = useShared((s) => s.value?.kind)
+  const settled = sync === 'synced' || sync === 'blocked' || (sync === 'waiting' && (sharing === 'plan' ? shared : Boolean(sharing)))
+  useEffect(
+    () =>
+      useLayout.subscribe((s, p) => {
+        if (!p.layout || applyingPlan()) return
+        if (s.mode === 'edit' || s.selection !== p.selection || s.levelId !== p.levelId || s.homeId !== p.homeId) roomLink = null
+      }),
+    [],
+  )
   useEffect(() => {
-    const value = shared ? sharedRoomLink : roomLink
-    const s = useLayout.getState()
-    if (!value || !s.layout) return
-    roomLink = null
-    if (shared) sharedRoomLink = null
-    let hit = findLinkedRoom(s.layout, value)
-    // The plans of the other homes (the active home's entry has none)
-    const home = hit ? undefined : homesOf(s).find((h) => h.id !== activeHomeId(s) && h.layout && findLinkedRoom(h.layout, value))
-    if (home?.layout) {
-      hit = findLinkedRoom(home.layout, value)
-      s.switchHome(home.id)
-    }
-    if (!hit) return console.warn('Homescape: no room matches the room link')
-    const v = useView.getState()
-    if (v.dashboard) v.setDashboard(false)
-    if (useLayout.getState().levelId !== hit.levelId) s.setLevel(hit.levelId)
-    s.select({ type: 'room', id: hit.roomId })
-    v.request({ kind: 'room', id: hit.roomId })
-    usePanel.getState().setOpen(true)
-  }, [hasLayout, shared])
+    const value = roomLink
+    if (!value || !hasLayout) return
+    openLinkedRoom(value)
+    // Opening the room is a selection too: the link is kept or used up here
+    roomLink = settled ? null : value
+  }, [hasLayout, shared, settled])
 }
 
 const isField = (el: EventTarget | null) => {

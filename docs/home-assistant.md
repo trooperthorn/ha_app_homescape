@@ -114,13 +114,14 @@ tap_action:
   room linked to that area opens. If no room is linked to it, the room with that id in the plan opens, then the room
   whose name gives that area id ("Living Room" is `living_room`). Rooms on every floor and in every home are searched.
 - Homescape switches to the room's home and floor, leaves the Dashboard view, moves the camera to the room and opens
-  its card in the right panel. This happens once, when Homescape loads. A value that matches no room changes nothing.
+  its card in the right panel. This happens when Homescape loads. If Home Assistant then sends another plan than the one
+  this browser had, the room is opened in that plan, unless you have used Homescape in the meantime (selected something,
+  changed the floor or the home, or opened Edit). A plan saved later does not move the view. A value that matches no room
+  changes nothing.
 - Opened directly (not inside Home Assistant), Homescape reads the value from its own address: `index.html?room=kitchen`
   or `index.html#room=kitchen`. Signing in through Home Assistant's login page keeps `?room=` but drops `#room=`.
 - UNVERIFIED: the link was tested on the development server and inside a test page of the same origin, not from a
-  dashboard of a real Home Assistant. The link is applied to the plan this browser has when Homescape starts: on a
-  device that opens Homescape for the first time, the plan may arrive from Home Assistant after that, and the link may
-  only work from the second opening on.
+  dashboard of a real Home Assistant.
 
 ## Where your data lives
 

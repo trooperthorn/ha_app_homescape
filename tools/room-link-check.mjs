@@ -1,6 +1,7 @@
 // Room deep link (src/model/roomLink.ts, App.tsx > useRoomLink): reading the `room` value from the query string and the
 // hash, its length limit, the order area id > room id > name, and the app opened with a link: the room's floor and home,
-// the selection, the camera, the right panel, the address of the page around the app, and a link that matches nothing.
+// the selection, the camera, the right panel, the address of the page around the app, a link that matches nothing, and a plan
+// from Home Assistant that arrives after the first one on the screen (one saved later must not move the view).
 // `npm run dev` must be running first. Run: npm run check:room-link
 import { chromium } from 'playwright'
 
@@ -17,6 +18,7 @@ p.on('pageerror', (e) => errors.push(e.message))
 await p.goto(BASE)
 await p.waitForFunction(() => Boolean(window.__homescape?.getState), null, { timeout: 60_000 })
 
+const schema = await p.evaluate(() => JSON.parse(localStorage.getItem('homescape-layout-v1')).version)
 const room = (id, name, x, extra = {}) => ({ id, name, floor: 'wood', x, z: 0, w: 4, d: 4, ...extra })
 const plan = {
   version: 1,
@@ -145,6 +147,125 @@ await frame.waitForSelector('body[data-ready="1"]', { state: 'attached', timeout
 await p.waitForTimeout(2500)
 const framed = await state(frame)
 ok(framed.level === 'upper' && framed.selection?.id === 'bed' && framed.panel === '1', `The link of the page around the app is used (${framed.level}, ${JSON.stringify(framed.selection)})`)
+
+// --- The plan that stays arrives after the first one on the screen (fake live source, dev/fakeLive.ts): each case is a new browser ---
+await p.close()
+const H = (q, fn, ...a) => q.evaluate(([f, args]) => window.__homescape[f](...args), [fn, a])
+const fresh = async (link, cached) => {
+  const ctx = await b.newContext({ viewport: { width: 1600, height: 900 }, locale: 'en-US' })
+  const q = await ctx.newPage()
+  q.on('pageerror', (e) => errors.push(e.message))
+  if (cached) {
+    await q.route(`${BASE}room-link-storage`, (route) => route.fulfill({ contentType: 'text/html', body: '' }))
+    await q.goto(`${BASE}room-link-storage`)
+    // Home Assistant cannot be reached (nothing listens on that port), so the remembered plan stays on the screen meanwhile
+    await q.evaluate((v) => {
+      const hassUrl = 'http://127.0.0.1:9'
+      localStorage.setItem('homescape-shared', JSON.stringify(v))
+      localStorage.setItem('homescape-connection', JSON.stringify({ mode: 'live', hassUrl, token: null }))
+      localStorage.setItem('homescape-auth', JSON.stringify({ hassUrl, clientId: null, access_token: 'test', refresh_token: 'test', expires: Date.now() + 3_600_000, expires_in: 3600 }))
+    }, cached)
+  }
+  await q.goto(BASE + link)
+  await q.waitForSelector('body[data-ready="1"]', { state: 'attached', timeout: 60_000 })
+  await q.waitForTimeout(1500)
+  return q
+}
+/** A plan as Home Assistant holds it, saved `later` seconds from now */
+const record = (layout, later = 0) => ({ v: 1, schema, updatedAt: new Date(Date.now() + later * 1000).toISOString(), device: 'other', homeId: 'home-main', homes: [{ id: 'home-main', name: 'Home', layout }] })
+const attic = { ...plan, levels: plan.levels.map((l) => (l.id === 'upper' ? { ...l, rooms: [...l.rooms, room('attic', 'Attic', 8, { areaId: 'attic' })] } : l)) }
+/** Connects to a Home Assistant that holds this plan (fakeRemote: the user's own, fakeShared: the shared one) */
+const connect = async (q, what, value) => {
+  await H(q, 'fakeUser', { user: 'tablet' })
+  await H(q, what, value)
+  await H(q, 'fakeLive')
+  await q.waitForTimeout(2500)
+}
+const moved = (a, c) => Math.hypot(a.target[0] - c.target[0], a.target[2] - c.target[2]) + Math.abs(a.distance - c.distance)
+const brief = (s) => JSON.stringify({ level: s.level, selection: s.selection, distance: s.distance?.toFixed(1) })
+/** Another device saves a plan later: whether the view stays as it is, with nothing selected */
+const stays = async (q, what, value) => {
+  const before = await state(q)
+  await H(q, what, value)
+  await q.waitForTimeout(2000)
+  const after = await state(q)
+  return [before.selection === null && after.selection === null && after.level === before.level && moved(before, after) < 0.1, brief(after)]
+}
+
+{
+  // The house generated on first start has a bedroom too
+  const q = await fresh('?room=bedroom')
+  const was = await state(q)
+  await q.evaluate(() => {
+    window.linkPath = []
+    const frame = () => {
+      const c = window.__homescape.camera()
+      if (c) window.linkPath.push(c.distance)
+      requestAnimationFrame(frame)
+    }
+    frame()
+  })
+  await connect(q, 'fakeRemote', record(plan))
+  const now = await state(q)
+  const far = await q.evaluate(() => Math.max(...window.linkPath))
+  ok(was.selection?.type === 'room' && was.selection.id !== 'bed' && now.level === 'upper' && now.selection?.id === 'bed' && now.panel === '1' && /Bedroom/.test(now.card), `The user's own plan arrives over the generated house: the link opens its room there (${brief(was)} -> ${brief(now)})`)
+  ok(now.selection?.id === 'bed' && far < Math.max(was.distance, now.distance) + 0.5, `The camera goes from room to room without flying out to the home first (farthest ${far.toFixed(1)}, ${was.distance.toFixed(1)} -> ${now.distance.toFixed(1)})`)
+  await q.keyboard.press('Escape')
+  const [still, seen] = await stays(q, 'fakeRemote', record(attic, 60))
+  ok(still, `A later save does not open the room again (${seen})`)
+  await q.context().close()
+}
+{
+  const q = await fresh('?room=attic')
+  await connect(q, 'fakeRemote', record(plan))
+  const [still, seen] = await stays(q, 'fakeRemote', record(attic, 60))
+  ok(still, `A room added to the user's own plan after the start does not move the view (${seen})`)
+  await q.context().close()
+}
+{
+  // The shared plan this browser remembers has no attic yet
+  const q = await fresh('?room=attic', record(plan))
+  const was = await state(q)
+  await connect(q, 'fakeShared', record(attic, 5))
+  const now = await state(q)
+  ok(was.selection === null && now.level === 'upper' && now.selection?.id === 'attic' && now.panel === '1' && now.distance < was.distance - 0.5, `A newer shared plan arrives over the remembered one: the link opens the room it adds (${brief(was)} -> ${brief(now)})`)
+  await q.context().close()
+}
+{
+  const q = await fresh('?room=attic', record(plan))
+  await connect(q, 'fakeShared', record(plan, 5))
+  const [still, seen] = await stays(q, 'fakeShared', record(attic, 60))
+  ok(still, `A room added to the shared plan after the start does not move the view (${seen})`)
+  await q.context().close()
+}
+{
+  // Somebody uses the app before Home Assistant has answered; a shared plan cannot be edited, so Edit is tried on the generated house
+  const L = (q, fn, ...a) => q.evaluate(([f, args]) => window.__homescape.getState().layout[f](...args), [fn, a])
+  const acts = {
+    floor: (q) => L(q, 'setLevel', 'upper'),
+    room: (q) => L(q, 'select', { type: 'room', id: 'living' }).then(() => L(q, 'select', null)),
+    edit: (q) => L(q, 'setMode', 'edit').then(() => L(q, 'setMode', 'view')),
+  }
+  const got = []
+  for (const [name, act] of Object.entries(acts)) {
+    const q = await fresh('?room=attic', name === 'edit' ? undefined : record(plan))
+    await act(q)
+    await connect(q, name === 'edit' ? 'fakeRemote' : 'fakeShared', record(attic, 5))
+    got.push({ ...(await state(q)), arrived: await q.evaluate(() => JSON.stringify(window.__homescape.getState().layout.layout).includes('attic')) })
+    await q.context().close()
+  }
+  ok(got.every((s) => s.arrived && s.selection === null), `Once the user changed the floor, selected something or edited, the link is not applied to the plan that arrives (${got.map(brief).join(', ')})`)
+}
+{
+  const q = await fresh('?room=bedroom', record(plan))
+  await H(q, 'cameraPan', 4, 0)
+  await q.waitForTimeout(1500)
+  const before = await state(q)
+  await connect(q, 'fakeShared', record(attic, 5))
+  const after = await state(q)
+  ok(before.selection?.id === 'bed' && after.selection?.id === 'bed' && moved(before, after) < 0.1, `A room that is open already is not framed again (${brief(after)})`)
+  await q.context().close()
+}
 
 ok(errors.length === 0, `No page errors${errors.length ? `: ${errors.join(' | ')}` : ''}`)
 await b.close()
