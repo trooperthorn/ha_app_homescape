@@ -29,7 +29,7 @@ import type { HaSource } from './types'
  * - On a device that synced before, if only one side changed, that side wins; if both changed, the latest edit wins.
  * - A device that never synced with this account and has a hand-edited plan asks the user when Home Assistant has a
  *   different plan (ui/SyncPrompt.tsx). The sync record belongs to one Home Assistant user: another user in the same browser
- *   counts as a first sync.
+ *   counts as a first sync, and the plan the previous user left here is not written as theirs until they edit it.
  * - Plans in Home Assistant carry their format (`schema`) and are migrated when they arrive, like saved plans in the browser.
  *
  * Copies: before the plan on this device is replaced, it is kept in this browser (`homescape-sync-backup`, newest first).
@@ -37,7 +37,7 @@ import type { HaSource } from './types'
  * ui/PlanHistory.tsx lists both and restores them.
  */
 
-const KEY = 'homescape-plan'
+export const KEY = 'homescape-plan'
 const HA_BACKUPS_KEY = 'homescape-plan-backups'
 const HA_UNREADABLE_KEY = 'homescape-plan-unreadable'
 const META_KEY = 'homescape-sync'
@@ -50,7 +50,7 @@ const OLD_BACKUP_KEY = 'homescape-sync-yedek'
  * formats, and their steps (interior doors, TV units, the main entity) would change a newer plan whose user removed a door
  * or picked the main entity by hand, so a plan of unknown age does not get them.
  */
-const FIRST_SCHEMA = 5
+export const FIRST_SCHEMA = 5
 /** Ids created within this many ms count as "set up in one go" */
 const FRESH_MS = 120_000
 const PUSH_MS = 1200
@@ -71,7 +71,7 @@ export interface SyncHome {
   name: string
   layout: Layout | null
 }
-interface Remote {
+export interface Remote {
   v: 1
   /** Format of the plans (STORE_VERSION of the app that wrote them) */
   schema?: number
@@ -81,7 +81,7 @@ interface Remote {
   homes: SyncHome[]
 }
 /** What Home Assistant holds: nothing, a plan, or data this version must not touch */
-type Stored = { kind: 'none' } | { kind: 'plan'; remote: Remote } | { kind: 'blocked'; why: BlockReason }
+export type Stored = { kind: 'none' } | { kind: 'plan'; remote: Remote } | { kind: 'blocked'; why: BlockReason }
 export type BlockReason = 'newer' | 'unreadable'
 interface Meta {
   device: string
@@ -95,6 +95,8 @@ interface Meta {
   editHash?: string
   /** Home Assistant user this record belongs to */
   owner?: string | null
+  /** Who made the plan here: the user who last edited or synced it. null: edited without a connection, so whoever connects */
+  planOwner?: string | null
 }
 /** A saved copy of the homes */
 export interface PlanCopy {
@@ -126,6 +128,8 @@ function saveMeta(patch: Partial<Meta>) {
     /* storage unavailable: valid for this session */
   }
 }
+/** The plan here was left by another Home Assistant user, and this one has not edited it */
+const foreign = () => Boolean(meta.planOwner && meta.planOwner !== meta.owner)
 const hashOf = (s: string) => {
   let h = 0x811c9dc5
   for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193)
@@ -157,9 +161,10 @@ migrateBackupKey()
 /** The sample home, by its plan only: a home of the user's called "Sample home" is a real home and is synced */
 const isDemoHome = (_h: HomeEntry, layout: Layout | null | undefined) => isAmericanLayout(layout)
 
-/** Synced homes: in list order, the active home's plan from the store; the sample home excluded */
+/** Synced homes: in list order, the active home's plan from the store; the sample home excluded. Never a shared plan */
 function localHomes(): SyncHome[] {
-  const s = useLayout.getState()
+  const st = useLayout.getState()
+  const s = st.own ?? st
   const cur = activeHomeId(s)
   return homesOf(s)
     .map((h) => ({ h, layout: h.id === cur ? s.layout : (h.layout ?? null) }))
@@ -203,7 +208,7 @@ function bigChange(cur: SyncHome[], next: SyncHome[]) {
 }
 
 /** Decides what the value in Home Assistant is. Anything unexpected is "blocked", never "none": it must not be overwritten */
-function classify(v: unknown): Stored {
+export function classify(v: unknown): Stored {
   if (v == null) return { kind: 'none' }
   const r = v as Partial<Remote> & { v?: unknown }
   if (typeof r !== 'object' || typeof r.v !== 'number') return { kind: 'blocked', why: 'unreadable' }
@@ -218,9 +223,11 @@ function classify(v: unknown): Stored {
 }
 
 /** The homes of a copy brought up to this version's format */
-const upgraded = (homes: SyncHome[], from: number) => (from < STORE_VERSION ? homes.map((h) => (h.layout ? { ...h, layout: migrateLayout(h.layout, from) } : h)) : homes)
+export const upgraded = (homes: SyncHome[], from: number) => (from < STORE_VERSION ? homes.map((h) => (h.layout ? { ...h, layout: migrateLayout(h.layout, from) } : h)) : homes)
 
 let src: HaSource | null = null
+/** The Home Assistant user signed in; null without a connection */
+let user: string | null = null
 /** Store changes while applying a plan do not count as edits */
 let applying = false
 let pushTimer: ReturnType<typeof setTimeout> | undefined
@@ -278,6 +285,8 @@ async function push(homes: SyncHome[], sig: string, first: boolean, cur: Remote 
   const at = src
   const data = at?.userData
   if (!data) return
+  // A plan that is written is the user's own: it takes the place of a shared one
+  applyQuietly(() => useLayout.getState().leaveShared())
   const s = useLayout.getState()
   const active = activeHomeId(s)
   const value: Remote = { v: 1, schema: STORE_VERSION, updatedAt: new Date().toISOString(), device: meta.device, homeId: homes.some((h) => h.id === active) ? active : homes[0].id, homes }
@@ -293,18 +302,32 @@ async function push(homes: SyncHome[], sig: string, first: boolean, cur: Remote 
     return
   }
   if (at !== src) return
-  saveMeta({ base: value.updatedAt, sig, dirty: false })
+  // An edit recorded during the write is not in Home Assistant yet
+  saveMeta({ base: value.updatedAt, sig, dirty: Boolean(meta.dirty) && meta.editHash !== hashOf(sig), planOwner: meta.owner })
   useSync.setState({ status: 'synced', at: value.updatedAt, blocked: null })
   if (first) useHa.setState({ notice: t('Home plan saved to Home Assistant: devices signed in with the same user (like an iPad) see these homes.') })
 }
 
+/** Runs a store change that puts a plan on the screen: not a hand edit */
+export function applyQuietly(fn: () => void) {
+  applying = true
+  try {
+    fn()
+  } finally {
+    applying = false
+  }
+}
+
 /** Puts homes on this device (active home and open floor stay per device, the sample home is kept) */
 function applyHomes(homes: SyncHome[], preferred: string | undefined) {
+  // A plan of the user's own ends the view of a shared one (ha/sharedPlan.ts) and is then the one on the screen
+  const viewed = useLayout.getState().own !== null
+  applyQuietly(() => useLayout.getState().leaveShared())
   const s = useLayout.getState()
   const cur = activeHomeId(s)
   const local = homesOf(s)
   const demo = local.filter((h) => isDemoHome(h, h.id === cur ? s.layout : h.layout))
-  const keep = demo.some((h) => h.id === cur) ? cur : homes.some((h) => h.id === cur) ? cur : (homes.find((h) => h.id === preferred) ?? homes[0]).id
+  const keep = !viewed && demo.some((h) => h.id === cur) ? cur : homes.some((h) => h.id === cur) ? cur : (homes.find((h) => h.id === preferred) ?? homes[0]).id
   const levelOf = (id: string, layout: Layout | null) => {
     const was = id === cur ? s.levelId : local.find((h) => h.id === id)?.levelId
     return layout?.levels.some((l) => l.id === was) ? was : (layout?.levels.find((l) => (l.elevation ?? 0) === 0)?.id ?? layout?.levels[0]?.id ?? null)
@@ -317,8 +340,7 @@ function applyHomes(homes: SyncHome[], preferred: string | undefined) {
   const layout = active.layout ?? s.layout
   const sel = s.selection
   const selOk = sel && layout?.levels.some((l) => (sel.type === 'item' ? l.items : l.rooms).some((x) => x.id === sel.id))
-  applying = true
-  try {
+  applyQuietly(() =>
     useLayout.setState({
       homes: list.map((h) => (h.id === keep ? { id: h.id, name: h.name } : h)),
       homeId: keep,
@@ -328,10 +350,8 @@ function applyHomes(homes: SyncHome[], preferred: string | undefined) {
       multi: null,
       past: [],
       future: [],
-    })
-  } finally {
-    applying = false
-  }
+    }),
+  )
 }
 
 /** Applies the plan from Home Assistant to this device */
@@ -344,7 +364,7 @@ function adopt(r: Remote, backup: boolean, announce: boolean) {
   if (backup) keepBackup(localHomes())
   applyHomes(upgraded(r.homes, r.schema ?? FIRST_SCHEMA), r.homeId)
   lastSig = sigOf(localHomes())
-  saveMeta({ base: r.updatedAt, sig: lastSig, dirty: false })
+  saveMeta({ base: r.updatedAt, sig: lastSig, dirty: false, planOwner: meta.owner })
   useSync.setState({ status: 'synced', at: r.updatedAt, conflict: null, blocked: null })
   if (announce) {
     if (!useView.getState().fps) useView.getState().request({ kind: 'house' })
@@ -367,23 +387,32 @@ async function reconcile(stored: Stored) {
   if (!src?.userData || useSync.getState().conflict) return
   if (stored.kind === 'blocked') return block(stored.why)
   const homes = localHomes()
-  if (!homes.length) return
+  if (!homes.length) {
+    // Only the sample home here: a shared plan may be shown (ha/sharedPlan.ts), until this user has one of their own
+    if (stored.kind === 'none') return useSync.setState({ status: 'waiting', blocked: null })
+    if (useLayout.getState().own) return adopt(stored.remote, false, true)
+    return useSync.setState({ status: 'off', blocked: null })
+  }
   const sig = sigOf(homes)
-  const ready = Boolean(useLayout.getState().layout)
+  const st = useLayout.getState()
+  const ready = Boolean((st.own ?? st).layout)
   if (stored.kind === 'none') {
     // No plan in Home Assistant: a hand-edited plan is written, a fresh plan waits (for another device's plan)
-    if (!ready || isFresh(homes)) return useSync.setState({ status: 'waiting', blocked: null })
+    if (!ready || foreign() || isFresh(homes)) return useSync.setState({ status: 'waiting', blocked: null })
     return push(homes, sig, true, null)
   }
   const r = stored.remote
   if (sigOf(r.homes) === sig) {
-    saveMeta({ base: r.updatedAt, sig, dirty: false })
+    saveMeta({ base: r.updatedAt, sig, dirty: false, planOwner: meta.owner })
     return useSync.setState({ status: 'synced', at: r.updatedAt, blocked: null })
   }
   if (!meta.base) {
     // This device syncs with this account for the first time
     if (!ready || isFresh(homes)) return adopt(r, false, true)
-    return useSync.setState({ conflict: r, blocked: null })
+    // The shared homes were on the screen and the plan under them is someone else's: nothing to ask this user
+    if (st.own && foreign()) return adopt(r, true, true)
+    // Not "waiting" any more: a shared plan must not appear over the answer (ha/sharedPlan.ts)
+    return useSync.setState({ conflict: r, status: 'off', blocked: null })
   }
   const remoteChanged = r.updatedAt !== meta.base
   const edited = sig !== meta.sig && isDirty(sig)
@@ -454,7 +483,7 @@ export function restorePlan(copy: Pick<PlanCopy, 'homes' | 'schema'>) {
   keepBackup(localHomes())
   applyHomes(upgraded(copy.homes, copy.schema), copy.homes[0]?.id)
   lastSig = sigOf(localHomes())
-  saveMeta({ editedAt: new Date().toISOString(), dirty: true, editHash: hashOf(lastSig) })
+  saveMeta({ editedAt: new Date().toISOString(), dirty: true, editHash: hashOf(lastSig), planOwner: user })
   useView.getState().request({ kind: 'house' })
   void pull()
 }
@@ -516,16 +545,26 @@ let editHint = false
 /** Signature of the plan last seen on this device (switching homes does not change it: not an edit) */
 let lastSig: string | null = null
 
-/** A moment later: if the content really changed, mark it as an edit and, when connected, compare with Home Assistant */
+/** A hand edit on this device that is not in Home Assistant yet */
+export function editPending() {
+  const homes = localHomes()
+  return editHint || (homes.some((h) => h.layout) && isDirty(sigOf(homes)))
+}
+
+/** If the content really changed by hand, marks it as an edit */
+function recordEdit(sig: string) {
+  if (editHint && lastSig !== null && sig !== lastSig) saveMeta({ editedAt: new Date().toISOString(), dirty: true, editHash: hashOf(sig), planOwner: user })
+  editHint = false
+  lastSig = sig
+}
+
+/** A moment later: record the edit and, when connected, compare with Home Assistant */
 function onLocalChange() {
   clearTimeout(pushTimer)
   pushTimer = setTimeout(() => {
-    const hint = editHint
-    editHint = false
     const homes = localHomes()
     const sig = sigOf(homes)
-    if (hint && lastSig !== null && sig !== lastSig) saveMeta({ editedAt: new Date().toISOString(), dirty: true, editHash: hashOf(sig) })
-    lastSig = sig
+    recordEdit(sig)
     if (!src?.userData || useSync.getState().conflict || !homes.length || sig === meta.sig) return
     void pull()
   }, PUSH_MS)
@@ -533,10 +572,13 @@ function onLocalChange() {
 
 function stop() {
   clearTimeout(pushTimer)
+  // An edit made just before the connection changed belongs to the user it was made under
+  if (editHint) recordEdit(sigOf(localHomes()))
   clearTimeout(retryTimer)
   for (const f of stopFns) f()
   stopFns = []
   src = null
+  user = null
   useSync.setState({ status: 'off', conflict: null, blocked: null })
 }
 
@@ -549,10 +591,12 @@ async function start(source: HaSource | null) {
     // The sync record belongs to one account: with another user the plan here is not a version of theirs
     const owner = (await data.owner?.()) ?? null
     if (src !== source) return
+    user = owner
     if (owner && meta.owner && owner !== meta.owner) {
       keepBackup(localHomes())
-      saveMeta({ owner, base: null, sig: null, dirty: false })
-    } else if (owner && !meta.owner) saveMeta({ owner })
+      const planOwner = meta.planOwner === undefined ? meta.owner : (meta.planOwner ?? owner)
+      saveMeta({ owner, base: null, sig: null, dirty: false, planOwner })
+    } else if (owner && (!meta.owner || meta.planOwner === null)) saveMeta({ owner, planOwner: owner })
     const first = classify(await data.get(KEY))
     if (src !== source) return
     await reconcile(first)
@@ -589,12 +633,22 @@ export function startPlanSync() {
   })
   lastSig = sigOf(localHomes())
   const offLayout = useLayout.subscribe((s, p) => {
-    if (applying || (s.layout === p.layout && s.homes === p.homes)) return
+    // Nothing done on a shared plan (switching its homes) is an edit of the plan of this device
+    if (applying || s.own || (s.layout === p.layout && s.homes === p.homes)) return
     if (!systemChange) editHint = true
     onLocalChange()
   })
+  // Closed or put aside right after an edit: it is recorded now, and written on the next start
+  const away = () => {
+    if (editHint) recordEdit(sigOf(localHomes()))
+  }
+  const hidden = () => document.visibilityState === 'hidden' && away()
+  window.addEventListener('pagehide', away)
+  document.addEventListener('visibilitychange', hidden)
   void start(useHa.getState().source)
   return () => {
+    window.removeEventListener('pagehide', away)
+    document.removeEventListener('visibilitychange', hidden)
     offHa()
     offLayout()
     stop()

@@ -57,4 +57,15 @@ export interface HaSource {
     /** Id of the Home Assistant user of this connection: a plan belongs to one account */
     owner?(): Promise<string | null>
   }
+  /**
+   * Live only: Home Assistant's storage shared by all users (frontend system data): every signed-in user reads it, only
+   * administrators write it. A shared home plan is kept here (ha/sharedPlan.ts). subscribe reports the current value and
+   * every write; it returns null when the Home Assistant version has no such storage and throws when the connection fails.
+   */
+  systemData?: {
+    set(key: string, value: unknown): Promise<void>
+    subscribe(key: string, cb: (value: unknown) => void): Promise<(() => void) | null>
+    /** Whether the user of this connection is an administrator */
+    admin(): Promise<boolean>
+  }
 }

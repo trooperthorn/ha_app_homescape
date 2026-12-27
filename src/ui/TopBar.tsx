@@ -1,7 +1,7 @@
 import { CloudSun, Code, Download, EllipsisVertical, Eye, Feather, House, Languages, LayoutDashboard, Maximize, Minimize, Moon, Pencil, PersonStanding, Search, Sun, SunMoon, Tag, Wifi, WifiOff } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { useHa } from '@/ha/store'
-import { useLayout, type Theme } from '@/model/layoutStore'
+import { useLayout, useReadOnly, type Theme } from '@/model/layoutStore'
 import { useView } from '@/scene/camera'
 import { useSound } from '@/audio/engine'
 import { fullscreenButton, isStandalone, useFullscreen } from './fullscreen'
@@ -236,6 +236,7 @@ function FullscreenButton() {
 export default function TopBar({ onConnect }: { onConnect: () => void }) {
   const mode = useLayout((s) => s.mode)
   const setMode = useLayout((s) => s.setMode)
+  const readOnly = useReadOnly()
   const theme = useLayout((s) => s.theme)
   const setTheme = useLayout((s) => s.setTheme)
   const next = THEMES[(THEMES.findIndex((th) => th.id === theme) + 1) % THEMES.length]
@@ -276,7 +277,7 @@ export default function TopBar({ onConnect }: { onConnect: () => void }) {
             ['dashboard', t('Dashboard'), LayoutDashboard],
             ['edit', t('Edit'), Pencil],
           ] as const
-        ).map(([id, label, Icon]) => (
+        ).filter(([id]) => id !== 'edit' || !readOnly).map(([id, label, Icon]) => (
           <button
             key={id}
             type="button"

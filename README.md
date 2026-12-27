@@ -67,6 +67,8 @@ entities; you shape it further directly in 3D.
   AI too.
 - **Everywhere you are**: the plan syncs to your Home Assistant user, works on tablets and phones (touch friendly, can be
   added to the home screen) and opens right in the Home Assistant sidebar.
+- **One home for every user**: an administrator can share their homes, view only, with every Home Assistant user, for wall
+  tablets and the family. See [sharing your home](docs/home-assistant.md#sharing-your-home-with-every-user).
 - **Open a room from a dashboard**: a Home Assistant dashboard button can open Homescape on one room, with the camera on
   it and its card open. See [opening a room from a dashboard](docs/home-assistant.md#opening-a-room-from-a-dashboard).
 - **14 languages**: English, Deutsch, Español, Français, Italiano, Nederlands, Polski, Português, Русский, Türkçe,
