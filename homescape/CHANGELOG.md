@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026.12.27.2
+
+- **A room link opens the right room when the plan loads late**: a link with a `room` value was used up by the first plan
+  on the screen. When your own or the shared plan arrived after it, the link opened nothing or the wrong room. It now
+  waits for the first answer from Home Assistant and opens the room in that plan.
+- Using the app ends the link: after you select something, change the floor or the home, or open another view, the camera
+  does not jump back to the linked room. Dragging the camera does not end it.
+
 ## 2026.12.27.1
 
 - **Share your homes with every Home Assistant user**: an administrator can turn on "Share these homes with every Home
